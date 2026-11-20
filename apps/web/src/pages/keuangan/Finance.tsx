@@ -1422,7 +1422,7 @@ const { data, add, update, remove, log, branch, inBranch, sessionGeneration, isS
           target.push({
             name: `Mutasi ${bbAkun}`,
             header: {
-              company: "Alenkosa",
+              company: "Navikosa",
               title: `Buku Besar Pembantu - ${bbAkun} ${String(coaRows.find((c) => String(c.kode) === bbAkun)?.nama ?? "")}`,
               period: `Per ${bbAsOf}`,
             },

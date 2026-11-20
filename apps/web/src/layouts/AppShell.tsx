@@ -480,7 +480,7 @@ export default function AppShell() {
         {!mini && (
           <div className="min-w-0">
             <p className="text-[15px] font-bold leading-tight tracking-[-0.01em] text-slate-900">ISMS Galangan</p>
-            <p className="truncate text-xs font-medium text-slate-400">Alenkosa</p>
+            <p className="truncate text-xs font-medium text-slate-400">Navikosa</p>
           </div>
         )}
       </div>

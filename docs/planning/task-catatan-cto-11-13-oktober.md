@@ -1,6 +1,6 @@
 # TASK DAN ROADMAP PENYELESAIAN CATATAN CTO & TIM (11 - 13 OKTOBER 2026)
 
-Dokumen ini memetakan seluruh notulensi, evaluasi, dan catatan kebutuhan dari **Kak Nanda (CTO Alenkosa)** dan **Ghani** pada tanggal 11, 12, dan 13 Oktober 2026 untuk sistem **ISMS PT Syukur Bersaudara**.
+Dokumen ini memetakan seluruh notulensi, evaluasi, dan catatan kebutuhan dari **Kak Nanda (CTO Navikosa)** dan **Ghani** pada tanggal 11, 12, dan 13 Oktober 2026 untuk sistem **ISMS PT Syukur Bersaudara**.
 
 ---
 

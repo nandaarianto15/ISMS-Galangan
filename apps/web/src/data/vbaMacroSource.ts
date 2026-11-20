@@ -5,7 +5,7 @@
  */
 
 export const VBA_MACRO_SOURCE = `' ==============================================================================
-' ALENKOSA - INTEGRATED SHIPYARD MANAGEMENT SYSTEM (ISMS)
+' Navikosa - INTEGRATED SHIPYARD MANAGEMENT SYSTEM (ISMS)
 ' MODUL MACRO VBA APLIKASI KEUANGAN & EXECUTIVE DASHBOARD
 ' Versi: 2.4 Enterprise | Kompatibel: Microsoft Excel 2013, 2016, 2019, 2021, Office 365
 ' ==============================================================================

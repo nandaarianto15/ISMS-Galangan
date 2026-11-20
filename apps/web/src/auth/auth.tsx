@@ -23,7 +23,7 @@ export const demoUsers: DemoUser[] =
   import.meta.env.VITE_DEMO_MODE === "true"
     ? [
         { username: "demo@galangan.com", password: P_DEMO, name: "Demo Client", role: "viewer", email: "demo@galangan.com", initials: "DC" },
-        { username: "dev@alk.id", password: P_DEV, name: "Alenkosa Dev", role: "developer", email: "dev@alk.id", initials: "DV" },
+        { username: "dev@alk.id", password: P_DEV, name: "Navikosa Dev", role: "developer", email: "dev@alk.id", initials: "DV" },
         { username: "direktur@galangan.com", password: P_DIR, name: "Direktur Utama", role: "direktur", email: "direktur@galangan.com", initials: "DU" },
         { username: "manager@galangan.com", password: P_MGR, name: "Manager Proyek", role: "manager", email: "manager@galangan.com", initials: "MP" },
       ]
