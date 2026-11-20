@@ -83,7 +83,7 @@ export default function Login() {
 
         <div className="relative flex items-center gap-3">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white shadow-lg shadow-black/20">
-            <span aria-hidden className="text-2xl font-black tracking-[-0.06em] text-rose-700">A</span>
+            <span aria-hidden className="text-2xl font-black tracking-[-0.06em] text-rose-700">N</span>
           </span>
           <div>
             <p className="text-base font-bold tracking-[-0.01em] text-white">ISMS Galangan</p>
