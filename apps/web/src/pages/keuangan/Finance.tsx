@@ -4757,11 +4757,11 @@ const { data, add, update, remove, log, branch, inBranch, sessionGeneration, isS
                     {locale === "en" ? "Reported - locked" : "Lapor - terkunci"}
                   </span>
                 )}
-                <div className="ml-auto flex gap-2">
-                  <AsyncButton className="btn-secondary text-xs" onAction={exportEfaktur}>{S.exportEfaktur}</AsyncButton>
-                  <AsyncButton className="btn-primary text-xs" onAction={exportSptPdf}>{S.exportSptPdf}</AsyncButton>
-                <AsyncButton className="btn-secondary text-xs" onAction={exportSpt}>{S.exportSpt}</AsyncButton>
-                  <AsyncButton className="btn-primary text-xs" disabled={taxLocked} onAction={async () => {
+                <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto">
+                  <AsyncButton className="btn-secondary w-full text-xs sm:w-auto" onAction={exportEfaktur}>{S.exportEfaktur}</AsyncButton>
+                  <AsyncButton className="btn-primary w-full text-xs sm:w-auto" onAction={exportSptPdf}>{S.exportSptPdf}</AsyncButton>
+                  <AsyncButton className="btn-secondary w-full text-xs sm:w-auto" onAction={exportSpt}>{S.exportSpt}</AsyncButton>
+                  <AsyncButton className="btn-primary w-full text-xs sm:w-auto" disabled={taxLocked} onAction={async () => {
                     if (!activeTax) { toast(S.pickPeriodFirst, "info"); return; }
                     setConfirmLapor(true);
                   }}>
