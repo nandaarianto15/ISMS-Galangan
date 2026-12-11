@@ -456,6 +456,40 @@ function akhirBulan(ym: string): string {
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return `${ym}-${String(last).padStart(2, "0")}`;
 }
+/**
+ * Akhir bulan sebelum tanggal acuan (YYYY-MM-DD).
+ * Digunakan untuk menentukan saldo awal periode laporan.
+ */
+export function akhirBulanSebelum(dateISO: string): string {
+  if (!hariValid(dateISO)) return "";
+  const [y, m] = dateISO.split("-").map(Number);
+  const previous = new Date(Date.UTC(y, m - 1, 0));
+  const py = previous.getUTCFullYear();
+  const pm = String(previous.getUTCMonth() + 1).padStart(2, "0");
+  const pd = String(previous.getUTCDate()).padStart(2, "0");
+  return `${py}-${pm}-${pd}`;
+}
+
+/**
+ * Mengatur mode filter tanpa menimpa nilai filter yang sudah tersedia.
+ */
+export function withModeDefault(f: HistFilter, mode: HistMode): HistFilter {
+  if (mode === "Bulan") {
+    return { ...f, mode, bulan: f.bulan || todayISO().slice(0, 7) };
+  }
+  if (mode === "Hari") {
+    return { ...f, mode, hari: f.hari || todayISO() };
+  }
+  if (mode === "Tahun") {
+    return { ...f, mode, tahun: f.tahun || todayISO().slice(0, 4) };
+  }
+  if (mode === "Rentang") {
+    const today = todayISO();
+    return { ...f, mode, dari: f.dari || today, sampai: f.sampai || today };
+  }
+  return { ...f, mode };
+}
+
 export function liveAsOf(f: HistFilter, lastDate = ""): string {
   if (f.mode === "Hari" && /^\d{4}-\d{2}-\d{2}$/.test(f.hari)) return f.hari;
   if (f.mode === "Bulan" && /^\d{4}-\d{2}$/.test(f.bulan)) return akhirBulan(f.bulan);
@@ -466,7 +500,7 @@ export function liveAsOf(f: HistFilter, lastDate = ""): string {
      setelah Agustus 2026 tidak pernah ikut terhitung dan tidak ada yang
      memberi tahu - angkanya terlihat masuk akal, hanya bukan yang sebenarnya. */
   const s = String(lastDate ?? "").slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : todayISO();
 }
 /* As-of kosong (data belum ada) berarti "sampai hari ini". */
 export function asOfOrToday(f: HistFilter, lastDate = ""): string {
