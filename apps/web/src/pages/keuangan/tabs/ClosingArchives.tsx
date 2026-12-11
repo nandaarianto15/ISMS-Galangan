@@ -75,7 +75,7 @@ export default function ClosingArchives({ canClose, locked, refreshKey }: { canC
   };
   const exportArc = (a: Arc) => {
     const s = a.snapshot;
-    const kop = (title: string) => ({ company: "PT Syukur Bersaudara", title, period: `${a.period} (v${a.version})` });
+    const kop = (title: string) => ({ company: "Navikosa", title, period: `${a.period} (v${a.version})` });
     const pasiva = [...s.neraca.kewajiban, ...s.neraca.ekuitas, { kode: "", nama: S.nrLabaBerjalan, nilai: s.neraca.laba }, { kode: "3-999", nama: "Historical Balancing", nilai: s.neraca.selisih }];
     void exportExcelSheets([
       { name: "Neraca", header: kop(`${S.arcTitle} - ${S.nrTitle}`), rows: [
