@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { bucketByMonth, monthAxis, monthKeyOf, rebindLegacyMonthSeries } from "../../utils/monthAxis";
+import { monthAxis, monthKeyOf } from "../../utils/monthAxis";
 import { Plus, ShieldCheck, AlertTriangle, Siren, Award, Eye, Pencil, Trash2 } from "lucide-react";
 import { ComposedChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Card, CardHeader, PageHeader, Badge, KpiCard, Tabs, StatusBadge, Donut, ChartTooltip, Modal, Field, FormGrid, ConfirmModal, SortTh, toggleSort, sortRows, usePager, toast,
@@ -11,7 +11,7 @@ import type { SortState } from "../../components/ui";
 import { employeeOptions, isKnownEmployee } from "../../utils/employeeOptions";
 import { useStore, type StoreItem, type CollectionKey } from "../../data/store";
 import { useModuleSync } from "../../data/useModuleSync";
-import { inspectionTrend, ncrTrend, incidentTrend, hseTrend } from "../../data";
+import { inspectionTrend, ncrTrend, incidentTrend } from "../../data";
 import { fmtRupiah, fmtTanggal, parseRupiah, todayISO } from "../../utils/format";
 import { sameName } from "../../utils/names";
 import { createdAtOf, lastTouchedAt } from "../../utils/timestamps";
@@ -30,6 +30,7 @@ import { n_qc } from "../../i18n/n_qc";
 import { n_clq } from "../../i18n/n_clq";
 import ChecklistTab from "./ChecklistTab";
 import { QC_SAFETY_TABS } from "./qcTabs";
+import { Select } from "../../components/inputs/Select";
 
 const ncrTone: Record<string, "red" | "amber" | "blue" | "green"> = {
   Terbuka: "amber",
@@ -127,6 +128,12 @@ export default function QCSafety() {
   const S = n_qc[locale];
   const ncrList = inBranch(data.ncr);
   const incidents = inBranch(data.incidents);
+  /* KPI "Hari tanpa insiden" menggantikan nilai HSE "A" yang ditulis mati:
+     dihitung dari tanggal insiden terakhir yang benar-benar tercatat. */
+  const lastIncidentDate = incidents.reduce((m, i) => (String(i.date ?? "") > m ? String(i.date ?? "") : m), "");
+  const daysSafe = lastIncidentDate
+    ? Math.max(0, Math.floor((Date.parse(todayISO()) - Date.parse(lastIncidentDate.slice(0, 10))) / 86_400_000))
+    : null;
   const inspections = inBranch(data.inspections);
   const vessels = data.vessels;
   const toolboxTalks = inBranch(data.toolbox);
@@ -269,15 +276,7 @@ export default function QCSafety() {
   const itpAxis = useMemo(() => monthAxis({ months: 12, locale: locale as "id" | "en" }), [locale]);
   const itpChart = useMemo(() => {
     const rows = data.inspections ?? [];
-    const bucket = bucketByMonth(rows, itpAxis, (i) => i.date, () => 1, (vals) => vals.length);
-    const anyReal = Object.values(bucket).some((v) => v > 0);
-    if (!anyReal) {
-      return rebindLegacyMonthSeries(inspectionTrend, { locale: locale as "id" | "en" }).map((r) => ({
-        label: r.bln,
-        inspeksi: Number(r.inspeksi || 0),
-        lulus: Number(r.lulus || 0),
-      }));
-    }
+    // Tanpa inspeksi bertanggal = grafik nol (audit 11 Nov: tidak jatuh ke seed).
     return itpAxis.map((pt) => {
       const month = rows.filter((i) => monthKeyOf(i.date) === pt.key);
       return {
@@ -286,7 +285,7 @@ export default function QCSafety() {
         lulus: month.filter((i) => String(i.status ?? "") === "Lulus").length,
       };
     });
-  }, [data.inspections, itpAxis, locale]);
+  }, [data.inspections, itpAxis]);
 
   /* Statistik NCR dari baris NCR nyata: jumlah per jenis pekerjaan + per
      severity.mock ncrStatsReal (Pengelasan/Pengecatan/...) dibuat dari
@@ -1019,7 +1018,7 @@ export default function QCSafety() {
         <KpiCard label={S.kpiNcrTerbuka} value={String(openNcr)} delta={criticalOpen > 0 ? S.kpiCriticalN.replace("{n}", String(criticalOpen)) : S.kpiNihilCritical} deltaDirection={criticalOpen > 0 ? "down" : "up"} icon={<AlertTriangle className="h-5 w-5" />} chip="rose" spark={ncrTrend} />
         <KpiCard label={S.kpiInspTercatat} value={String(inspections.length)} delta={S.kpiNcrTerkait.replace("{n}", String(ncrList.length))} deltaDirection="flat" icon={<ShieldCheck className="h-5 w-5" />} chip="navy" spark={inspectionTrend.map((d) => ({ name: d.month, v: d.inspeksi }))} />
         <KpiCard label={S.kpiInsiden} value={String(incidents.length)} delta={S.kpiNearMiss} deltaDirection="down" icon={<Siren className="h-5 w-5" />} chip="amber" spark={incidentTrend} />
-        <KpiCard label={S.kpiHse} value="A" delta={S.kpiKinerjaBaik} deltaDirection="up" icon={<Award className="h-5 w-5" />} chip="teal" spark={hseTrend} />
+        <KpiCard label={S.kpiHariAman} value={daysSafe === null ? "-" : String(daysSafe)} delta={daysSafe === null ? S.kpiHariAmanNone : S.kpiHariAmanSince.replace("{d}", fmtTanggal(lastIncidentDate))} deltaDirection={daysSafe === null || daysSafe >= 30 ? "up" : "down"} icon={<Award className="h-5 w-5" />} chip="teal" />
       </div>
 
       <div className="mt-4 card">
@@ -1045,9 +1044,9 @@ export default function QCSafety() {
                   {(draft, setDraft) => (
                     <div className="space-y-3">
                       <Field label={S.fHasil}>
-                        <select className="input w-full" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
+                        <Select className="input w-full" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
                           {["Semua", "Terjadwal", "Dalam Proses", "Lulus", "NCR"].map((s) => <option key={s} value={s}>{s === "Semua" ? "Semua hasil" : s}</option>)}
-                        </select>
+                        </Select>
                       </Field>
                     </div>
                   )}
@@ -1304,16 +1303,16 @@ export default function QCSafety() {
                 <h3 className="text-sm font-semibold text-navy-900">{S.ppeTitle}</h3>
                 <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field label={S.thProyek} required>
-                    <select className="input" value={ppeForm.project} onChange={(e) => setPpeForm({ ...ppeForm, project: e.target.value })}>
+                    <Select className="input" value={ppeForm.project} onChange={(e) => setPpeForm({ ...ppeForm, project: e.target.value })}>
                       <option value="">{S.optPilihProyek}</option>
                       {data.projects.map((p) => <option key={p.id} value={p.id}>{p.id} · {p.vessel}</option>)}
-                    </select>
+                    </Select>
                   </Field>
                   <Field label={S.fPenerima} hint={S.hintPpePer} required>
-                    <select className="input" value={ppeForm.employeeId} onChange={(e) => setPpeForm({ ...ppeForm, employeeId: e.target.value })}>
+                    <Select className="input" value={ppeForm.employeeId} onChange={(e) => setPpeForm({ ...ppeForm, employeeId: e.target.value })}>
                       <option value="">{S.optPilihKaryawan}</option>
                       {data.employees.filter((e) => e.status === "Aktif").map((e) => <option key={e.id} value={e.id}>{e.name} · {e.id}</option>)}
-                    </select>
+                    </Select>
                   </Field>
                   <Field label={S.thTanggal} required><input type="date" className="input" value={ppeForm.date} onChange={(e) => setPpeForm({ ...ppeForm, date: e.target.value })} /></Field>
                 </div>
@@ -1604,41 +1603,41 @@ export default function QCSafety() {
         <div className="space-y-3">
           <FormGrid>
             <Field label={S.thProyek} required>
-              <select className="input" value={inspForm.project} onChange={(e) => setInspForm({ ...inspForm, project: e.target.value })}>
+              <Select className="input" value={inspForm.project} onChange={(e) => setInspForm({ ...inspForm, project: e.target.value })}>
                 <option value="">{S.optPilihProyek}</option>
                 {data.projects.map((p) => <option key={p.id} value={p.id}>{p.id} - {p.vessel}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fNomorItp} hint={S.hintItpNext.replace("{n}", nextItp(inspections))}>
               <input className="input font-mono" value={nextItp(inspections)} disabled readOnly />
             </Field>
             <Field label={S.thTanggal} required><input type="date" className="input" value={inspForm.date} onChange={(e) => setInspForm({ ...inspForm, date: e.target.value })} /></Field>
             <Field label={S.fHasil}>
-              <select className="input" value={inspForm.status} onChange={(e) => setInspForm({ ...inspForm, status: e.target.value })}>
+              <Select className="input" value={inspForm.status} onChange={(e) => setInspForm({ ...inspForm, status: e.target.value })}>
                 {["Terjadwal", "Dalam Proses", "Lulus", "NCR"].map((s) => <option key={s}>{s}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fHold}>
-              <select className="input" value={inspForm.holdType} onChange={(e) => setInspForm({ ...inspForm, holdType: e.target.value })}>
+              <Select className="input" value={inspForm.holdType} onChange={(e) => setInspForm({ ...inspForm, holdType: e.target.value })}>
                 {HOLD_TYPES.map((h) => <option key={h}>{h}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fInspectorQ} required>
-              <select className="input" value={inspForm.inspector} onChange={(e) => setInspForm({ ...inspForm, inspector: e.target.value })}>
+              <Select className="input" value={inspForm.inspector} onChange={(e) => setInspForm({ ...inspForm, inspector: e.target.value })}>
                 <option value="">{S.optPilihInspector}</option>
                 {qualityStaff.map((e) => <option key={e.id} value={e.name}>{e.name} · {e.role}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fPerluNde}>
-              <select className="input" value={inspForm.nde} onChange={(e) => setInspForm({ ...inspForm, nde: e.target.value })}>
+              <Select className="input" value={inspForm.nde} onChange={(e) => setInspForm({ ...inspForm, nde: e.target.value })}>
                 {["Ya", "Tidak"].map((v) => <option key={v}>{v}</option>)}
-              </select>
+              </Select>
             </Field>
             {inspForm.nde === "Ya" && (
               <Field label={S.fMetodeNde}>
-                <select className="input" value={inspForm.ndeMethod} onChange={(e) => setInspForm({ ...inspForm, ndeMethod: e.target.value })}>
+                <Select className="input" value={inspForm.ndeMethod} onChange={(e) => setInspForm({ ...inspForm, ndeMethod: e.target.value })}>
                   {NDE_METHODS.map((m) => <option key={m}>{m}</option>)}
-                </select>
+                </Select>
               </Field>
             )}
             <Field label={S.fSampel} hint={S.hintSampel}>
@@ -1652,10 +1651,10 @@ export default function QCSafety() {
             </Field>
             {inspForm.nde === "Ya" && (
               <Field label={S.fAlatKal} hint={S.hintAlat} required>
-                <select className="input" value={inspForm.calTool} onChange={(e) => setInspForm({ ...inspForm, calTool: e.target.value })}>
+                <Select className="input" value={inspForm.calTool} onChange={(e) => setInspForm({ ...inspForm, calTool: e.target.value })}>
                   <option value="">{S.optPilihAlat}</option>
                   {validCals.map((c) => <option key={c.id} value={c.id}>{calLabel(c.id)} · due {fmtTanggal(String(c.due))}</option>)}
-                </select>
+                </Select>
               </Field>
             )}
           </FormGrid>
@@ -1669,33 +1668,33 @@ export default function QCSafety() {
         <div className="space-y-3">
           <FormGrid>
             <Field label={S.thProyek} required>
-              <select className="input" value={ncrForm.project} onChange={(e) => setNcrForm({ ...ncrForm, project: e.target.value })}>
+              <Select className="input" value={ncrForm.project} onChange={(e) => setNcrForm({ ...ncrForm, project: e.target.value })}>
                 <option value="">{S.optPilihProyek}</option>
                 {data.projects.map((p) => <option key={p.id} value={p.id}>{p.id} - {p.vessel}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fKapalOps}><input className="input" value={ncrForm.vessel} onChange={(e) => setNcrForm({ ...ncrForm, vessel: e.target.value })} placeholder={S.phOtomatis} /></Field>
             <Field label={S.fKategori}>
-              <select className="input" value={ncrForm.type} onChange={(e) => setNcrForm({ ...ncrForm, type: e.target.value })}>
+              <Select className="input" value={ncrForm.type} onChange={(e) => setNcrForm({ ...ncrForm, type: e.target.value })}>
                 {["Pengelasan", "Pengecatan", "Kelistrikan", "Mesin", "Umum"].map((t) => <option key={t}>{t}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fSeverity}>
-              <select className="input" value={ncrForm.severity} onChange={(e) => setNcrForm({ ...ncrForm, severity: e.target.value })}>
+              <Select className="input" value={ncrForm.severity} onChange={(e) => setNcrForm({ ...ncrForm, severity: e.target.value })}>
                 {["Minor", "Major", "Critical"].map((s) => <option key={s}>{s}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fTenggat} required><input type="date" className="input" value={ncrForm.due} onChange={(e) => setNcrForm({ ...ncrForm, due: e.target.value })} /></Field>
             <Field label="Penerima (owner/client)" hint="Owner yang berhak menekan Terima di detail NCR">
-              <select className="input" value={ncrForm.penerima} onChange={(e) => setNcrForm({ ...ncrForm, penerima: e.target.value })}>
+              <Select className="input" value={ncrForm.penerima} onChange={(e) => setNcrForm({ ...ncrForm, penerima: e.target.value })}>
                 <option value="">Belum ditentukan</option>
                 {data.clients.map((c) => <option key={String(c.id)} value={String(c.name)}>{String(c.name)}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fRootcat}>
-              <select className="input" value={ncrForm.causeCat} onChange={(e) => setNcrForm({ ...ncrForm, causeCat: e.target.value })}>
+              <Select className="input" value={ncrForm.causeCat} onChange={(e) => setNcrForm({ ...ncrForm, causeCat: e.target.value })}>
                 {ROOT_CAUSES.map((r) => <option key={r}>{r}</option>)}
-              </select>
+              </Select>
             </Field>
           </FormGrid>
           <Field label={S.fUraian} required><textarea className="input" rows={3} value={ncrForm.issue} onChange={(e) => setNcrForm({ ...ncrForm, issue: e.target.value })} /></Field>
@@ -1901,20 +1900,20 @@ export default function QCSafety() {
         <div className="space-y-3">
           <FormGrid>
             <Field label={S.fProyekTerkait} hint={S.hintIncProyek} required>
-              <select className="input" value={incForm.project} onChange={(e) => setIncForm({ ...incForm, project: e.target.value })}>
+              <Select className="input" value={incForm.project} onChange={(e) => setIncForm({ ...incForm, project: e.target.value })}>
                 <option value="">{S.optPilihProyek}</option>
                 {data.projects.map((p) => <option key={p.id} value={p.id}>{p.id} - {p.vessel}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fJenis}>
-              <select className="input" value={incForm.type} onChange={(e) => setIncForm({ ...incForm, type: e.target.value })}>
+              <Select className="input" value={incForm.type} onChange={(e) => setIncForm({ ...incForm, type: e.target.value })}>
                 {["Near Miss", "First Aid", "Lost Time", "Kebakaran", "Lainnya"].map((t) => <option key={t}>{t}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fSeverity}>
-              <select className="input" value={incForm.severity} onChange={(e) => setIncForm({ ...incForm, severity: e.target.value })}>
+              <Select className="input" value={incForm.severity} onChange={(e) => setIncForm({ ...incForm, severity: e.target.value })}>
                 {["Rendah", "Sedang", "Tinggi", "Kritis"].map((s) => <option key={s}>{s}</option>)}
-              </select>
+              </Select>
             </Field>
           </FormGrid>
           <Field label={S.fLokasi} required><input className="input" value={incForm.location} onChange={(e) => setIncForm({ ...incForm, location: e.target.value })} placeholder={S.phLokasi} /></Field>
@@ -1931,10 +1930,10 @@ export default function QCSafety() {
         <div className="space-y-3">
           <FormGrid>
             <Field label={S.thProyek}>
-              <select className="input" value={jsaForm.project} onChange={(e) => setJsaForm({ ...jsaForm, project: e.target.value })}>
+              <Select className="input" value={jsaForm.project} onChange={(e) => setJsaForm({ ...jsaForm, project: e.target.value })}>
                 <option value="">{S.optPilihProyek}</option>
                 {data.projects.map((p) => <option key={p.id} value={p.id}>{p.id} - {p.vessel}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.thTanggal}><input type="date" className="input" value={jsaForm.date} onChange={(e) => setJsaForm({ ...jsaForm, date: e.target.value })} /></Field>
             <Field label={S.fPic}><EntityPicker value={jsaForm.pic} onChange={(v) => setJsaForm({ ...jsaForm, pic: v })} options={picOptions} placeholder={S.phPic} ariaLabel={S.fPic} emptyText={locale === "en" ? "No matching employee." : "Tidak ada karyawan yang cocok."} allowCustom invalid={picInvalid(jsaForm.pic)} /></Field>
@@ -1952,10 +1951,10 @@ export default function QCSafety() {
         <div className="space-y-3">
           <FormGrid>
             <Field label={S.thProyek} required>
-              <select className="input" value={tbmForm.project} onChange={(e) => setTbmForm({ ...tbmForm, project: e.target.value })}>
+              <Select className="input" value={tbmForm.project} onChange={(e) => setTbmForm({ ...tbmForm, project: e.target.value })}>
                 <option value="">{S.optPilihProyek}</option>
                 {data.projects.map((p) => <option key={p.id} value={p.id}>{p.id} - {p.vessel}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.thTanggal} required><input type="date" className="input" value={tbmForm.date} onChange={(e) => setTbmForm({ ...tbmForm, date: e.target.value })} /></Field>
             <Field label={S.fJmlPeserta}><NumInput min={0} className="input" value={tbmForm.attendees} onChange={(e) => setTbmForm({ ...tbmForm, attendees: e.target.value })} /></Field>
@@ -1990,10 +1989,10 @@ export default function QCSafety() {
             <Field label={S.fJmlTemuan}><NumInput min={0} className="input" value={auditForm.findings} onChange={(e) => setAuditForm({ ...auditForm, findings: e.target.value })} /></Field>
           </FormGrid>
           <Field label={S.fLinkNcr}>
-            <select className="input" value={auditForm.ncrId} onChange={(e) => setAuditForm({ ...auditForm, ncrId: e.target.value })}>
+            <Select className="input" value={auditForm.ncrId} onChange={(e) => setAuditForm({ ...auditForm, ncrId: e.target.value })}>
               <option value="">{S.optTanpaNcr}</option>
               {ncrList.map((n) => <option key={n.id} value={n.id}>{n.id} · {n.status}</option>)}
-            </select>
+            </Select>
           </Field>
         </div>
       </Modal>

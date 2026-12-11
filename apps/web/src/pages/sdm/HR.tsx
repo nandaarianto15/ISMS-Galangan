@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import SuratTab from "./tabs/SuratTab";
 import { Link } from "react-router-dom";
 import { leaveUsedByEmployee, reducesLeaveBalance } from "../../utils/leaveBalance";
 import { QRCodeSVG } from "qrcode.react";
@@ -30,6 +31,12 @@ import type { SortState } from "../../components/ui";
 import { AsyncButton, useBusy, SearchBox, rowMatches, RowAction } from "../../components/ui";
 import { FilterPopover } from "../../components/FilterPopover";
 import { useStore } from "../../data/store";
+import { SearchSelect } from "../../components/SearchSelect";
+import { TimeInput24 } from "../../components/TimeInput24";
+
+/* Jabatan yang boleh menjadi Pimpinan Proyek (sama dengan aturan server
+   isProjectManagerTitle) - selalu ditawarkan walau belum dipakai karyawan. */
+const PIMPRO_TITLES = ["Project Manager", "Pimpinan Proyek", "Engineer Supervisor"];
 import { DocumentPreviewCell, DocumentPreviewPanel } from "../../components/DocumentPreview";
 import { useModuleSync } from "../../data/useModuleSync";
 import { findUsages } from "../../utils/usages";
@@ -69,7 +76,7 @@ const SURAT_JENIS = [
 ];
 const isKontrak = (jenis: string): boolean => jenis === "Kontrak Baru" || jenis === "Perpanjang Kontrak";
 const SURAT_KOSONG = { employeeId: "", jenis: "SP 1", docNo: "", isi: "", tanggal: "", fileUrl: "", approvedBy: "", approvedAt: "", sourceType: "", sourceId: "", contractNo: "", contractStart: "", contractEnd: "" };
-const IMPORT_HEADERS = ["NIK", "Nama", "Jabatan", "Departemen", "Cabang", "Status", "Tanggal Gabung (YYYY-MM-DD)", "Tipe", "Gaji Pokok", "PTKP Status", "Tanggungan", "Kontrak Berakhir (YYYY-MM-DD)"];
+const IMPORT_HEADERS = ["NIK", "Nama", "Jabatan", "Departemen", "Status", "Tanggal Gabung (YYYY-MM-DD)", "Tipe", "Gaji Pokok", "PTKP Status", "Tanggungan", "Kontrak Berakhir (YYYY-MM-DD)"];
 const DEPT_OPTIONS = ["Direksi", "Proyek", "Produksi", "Quality", "Finance", "Procurement", "Support"];
 const LEAVE_TYPES = ["Tahunan", "Sakit", "Izin", "Melahirkan", "Cuti Besar", "Unpaid"];
 
@@ -209,6 +216,7 @@ import { n_emp } from "../../i18n/n_emp";
 import { n_prj } from "../../i18n/n_prj";
 import { PhotoUploader } from "../../components/PhotoUploader";
 import { parsePtkp, ptkpCode } from "../../utils/ptkp";
+import { Select } from "../../components/inputs/Select";
 
 const emptyEmpForm = () => ({
   nik: "",
@@ -226,6 +234,9 @@ const emptyEmpForm = () => ({
   dependents: "0",
   // F3-L-02: data karyawan lengkap.
   gender: "L",
+  birthDate: "",
+  workStart: "",
+  workEnd: "",
   marital: "TK",
   education: "SMA/SMK",
   partnerContractNo: "",
@@ -253,7 +264,6 @@ export default function HR() {
   const canDeleteHR = hasPermission(user?.permissions, "employees", "d");
   const canWriteLeave = hasPermission(user?.permissions, "leaveRequests", "w");
   const canDeleteLeave = hasPermission(user?.permissions, "leaveRequests", "d");
-  const canWriteMutasi = hasPermission(user?.permissions, "mutations", "w");
   const modAlert = useModuleAlert("sdm");
   const flash = useNotifFlash();
   const deepParams = useDeepLinkParams();
@@ -284,11 +294,6 @@ export default function HR() {
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", type: "Tahunan", from: todayISO(), to: todayISO(), note: "", fileUrl: "" });
   const [rejectTarget, setRejectTarget] = useState<StoreItem | null>(null);
   const [delLeave, setDelLeave] = useState<StoreItem | null>(null);
-
-  /* ---------- mutasi ---------- */
-  const [showMutasi, setShowMutasi] = useState(false);
-  const [mutasiForm, setMutasiForm] = useState({ employeeId: "", dept: "Produksi", branch: "Samarinda", role: "", date: todayISO(), reason: "" });
-  const [mutQ, setMutQ] = useState("");
 
   /* ---------- training ---------- */
   const [showTraining, setShowTraining] = useState(false);
@@ -479,7 +484,7 @@ export default function HR() {
     flashPick(flash, ids, -1, () => {}, 100);
   };
   const pickNotif = (rowId: string) => pickNotifIds([rowId]);
-  useDeepLinkTarget(deepParams.tab, deepParams.highlight, setTab, pickNotifIds);
+  useDeepLinkTarget(deepParams.tab, deepParams.highlight, setTab, pickNotifIds, [], ["Karyawan", "Cuti & Izin", "Training", "Surat & Impor"]);
 
   const deptCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -535,22 +540,6 @@ export default function HR() {
       .slice(0, 6);
   }, [data.employees]);
 
-  const mutasiLog = useMemo(
-    () =>
-      data.activities
-        .filter((a) => `${a.action} ${a.target}`.toLowerCase().includes("mutasi")),
-    [data.activities],
-  );
-
-  const orgGroups = useMemo(() => {
-    const m = new Map<string, StoreItem[]>();
-    scopedEmployees.forEach((e) => {
-      const k = String(e.dept || "Lainnya");
-      m.set(k, [...(m.get(k) ?? []), e]);
-    });
-    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [scopedEmployees]);
-
   /* ---------- simpan karyawan ---------- */
   const openAdd = () => {
     setEditingId(null);
@@ -575,6 +564,9 @@ export default function HR() {
       ptkpStatus: String(e.ptkpStatus ?? "TK/0"),
       dependents: String(e.dependents ?? parsePtkp(e.ptkpStatus).dependents),
       gender: String(e.gender ?? "L"),
+      birthDate: String(e.birthDate ?? ""),
+      workStart: String(e.workStart ?? ""),
+      workEnd: String(e.workEnd ?? ""),
       marital: String(e.marital ?? parsePtkp(e.ptkpStatus).marital),
       education: String(e.education ?? "SMA/SMK"),
       partnerContractNo: String(e.partnerContractNo ?? ""),
@@ -610,6 +602,10 @@ export default function HR() {
     }
     if (form.join > todayISO()) {
       toast(S.tJoinFuture, "info");
+      return;
+    }
+    if (form.birthDate && form.birthDate >= todayISO()) {
+      toast(E.tBirthFuture, "info");
       return;
     }
     if (!DEPT_OPTIONS.includes(form.dept)) {
@@ -656,7 +652,9 @@ export default function HR() {
       return;
     }
     const extraEmp = {
-      gender: form.gender, marital: form.marital, education: form.education,
+      gender: form.gender, birthDate: form.birthDate, marital: form.marital, education: form.education,
+      // Jam kerja khusus (mis. shift malam); kosong = ikut jam kerja umum absensi.
+      workStart: form.workStart && form.workEnd ? form.workStart : "", workEnd: form.workStart && form.workEnd ? form.workEnd : "",
       partnerContractNo: form.partnerContractNo.trim(), partnerName: form.partnerName.trim(),
       lastContractNo: form.lastContractNo.trim(), lastContractStart: form.lastContractStart,
       photoUrl: form.photoUrl, ktpUrl: form.ktpUrl, ijazahUrl: form.ijazahUrl,
@@ -922,40 +920,6 @@ export default function HR() {
   };
 
   const empNameOf = (id: string) => data.employees.find((e) => e.id === id)?.name ?? id;
-
-  /* ---------- mutasi ---------- */
-  const saveMutasi = async () => {
-    const emp = data.employees.find((e) => e.id === mutasiForm.employeeId);
-    if (!emp) {
-      toast(S.tPilihKaryawan, "info");
-      return;
-    }
-    if (!mutasiForm.role.trim()) {
-      toast(S.tJabatanBaru, "info");
-      return;
-    }
-    if (!mutasiForm.date) {
-      toast(S.tTglMutasi, "info");
-      return;
-    }
-    if (!mutasiForm.reason.trim()) {
-      toast(S.tAlasanMutasi, "info");
-      return;
-    }
-    if (!DEPT_OPTIONS.includes(mutasiForm.dept)) {
-      toast(S.tDeptTujuan, "info");
-      return;
-    }
-    const from = `${emp.dept}/${emp.branch}/${emp.role}`;
-    const to = `${mutasiForm.dept}/${mutasiForm.branch}/${mutasiForm.role.trim()}`;
-    try {
-    await update("employees", emp.id, { dept: mutasiForm.dept, branch: mutasiForm.branch, role: mutasiForm.role.trim() });
-    log(`mutasi ${from} → ${to} per ${mutasiForm.date}${mutasiForm.reason.trim() ? ` · ${mutasiForm.reason.trim()}` : ""}`, emp.id, "SDM");
-    toast(S.tMutasiOk.replace("{n}", emp.id));
-    setShowMutasi(false);
-    setMutasiForm({ employeeId: "", dept: "Produksi", branch: "Samarinda", role: "", date: todayISO(), reason: "" });
-    } catch (e) { toast(e instanceof Error ? e.message : S.saveFail, "info"); }
-  };
 
   /* ---------- training ---------- */
   const toggleParticipant = (id: string) => {
@@ -1345,8 +1309,8 @@ const finishTraining = async (t: StoreItem) => {
       "",
       `Kepada Yth. ${nama}${row.nik ? ` (${String(row.nik)})` : ""}`,
     ];
-    if (jabatan || row.dept || row.branch) {
-      lines.push(`Jabatan: ${jabatan} · Departemen: ${String(row.dept ?? "-")} · Cabang: ${String(row.branch ?? "-")}`);
+    if (jabatan || row.dept) {
+      lines.push(`Jabatan: ${jabatan} · Departemen: ${String(row.dept ?? "-")}`);
     }
     lines.push("", isi || (locale === "en" ? "(Letter body not written yet)" : "(Isi surat belum ditulis)"));
     return lines.join("\n");
@@ -1554,8 +1518,12 @@ const finishTraining = async (t: StoreItem) => {
         const seenNik = new Set(data.employees.map((e) => empNik(e).toLowerCase()));
         const seenName = new Set(data.employees.map((e) => String(e.name).toLowerCase()));
         let ok = 0;
-        for (const [idx, cells] of rows.slice(1).entries()) {
+        /* Cabang disembunyikan (sistem satu galangan): template baru tanpa kolom
+           Cabang; file lama yang masih punya kolom itu tetap terbaca. */
+        const hasBranchCol = (rows[0] ?? []).some((h) => /cabang/i.test(String(h)));
+        for (const [idx, rawCells] of rows.slice(1).entries()) {
         const line = idx + 2;
+        const cells = hasBranchCol ? rawCells : [...rawCells.slice(0, 4), "", ...rawCells.slice(4)];
         const [nikRaw, nama, jabatan, deptRaw, branchRaw, statusRaw, joinRaw, tipeRaw, basicRaw, ptkpRaw, tangRaw, kontrakRaw] = [
           ...cells,
           ...Array(Math.max(0, 12 - cells.length)).fill(""),
@@ -1687,12 +1655,6 @@ const finishTraining = async (t: StoreItem) => {
                 </button>
               )}
             </div>
-          ) : tab === "Mutasi" ? (
-            canWriteMutasi ? (
-              <button className="btn-primary-gradient" onClick={() => setShowMutasi(true)}>
-                <Plus className="h-4 w-4" /> {S.btnCatatMutasi}
-              </button>
-            ) : undefined
           ) : tab === "Training" ? (
             canWriteHR ? (
               <button className="btn-primary-gradient" onClick={() => setShowTraining(true)}>
@@ -1744,20 +1706,21 @@ const finishTraining = async (t: StoreItem) => {
                   {(draft, setDraft) => (
                     <div className="space-y-3">
                       <Field label={S.fDept}>
-                        <select className="input w-full" value={draft.dept} onChange={(e) => setDraft({ ...draft, dept: e.target.value })} aria-label={S.ariaFilterDept}>
+                        <Select className="input w-full" value={draft.dept} onChange={(e) => setDraft({ ...draft, dept: e.target.value })} aria-label={S.ariaFilterDept}>
                           {deptOptions.map((d) => (
                             <option key={d} value={d}>{d === "Semua" ? "Semua Dept" : d}</option>
                           ))}
-                        </select>
+                        </Select>
                       </Field>
-                      <Field label={S.fCabang}>
-                        <select className="input w-full" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} aria-label={S.ariaFilterCabang}>
+                      {/* Cabang disembunyikan: sistem terpusat satu galangan. */}
+                      <div className="hidden"><Field label={S.fCabang}>
+                        <Select className="input w-full" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} aria-label={S.ariaFilterCabang}>
                           <option value="SEMUA">Semua Cabang</option>
                           {branchCities.map((c) => (
                             <option key={c} value={c}>{c}</option>
                           ))}
-                        </select>
-                      </Field>
+                        </Select>
+                      </Field></div>
                       <label className="flex cursor-pointer items-center gap-2 text-sm text-steel-600">
                         <input type="checkbox" checked={draft.kontrak === "1"} onChange={(e) => setDraft({ ...draft, kontrak: e.target.checked ? "1" : "0" })} />
                         {S.chkKontrak}
@@ -1776,7 +1739,6 @@ const finishTraining = async (t: StoreItem) => {
                           <SortTh label={S.thKaryawan} sortKey="name" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                           <SortTh label={S.thNik} sortKey="nik" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                           <SortTh label={S.thJabatan} sortKey="role" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
-                          <SortTh label={S.fCabang} sortKey="branch" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                           <SortTh label={S.thKontrak} sortKey="contract" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                           <SortTh label={S.thSaldo} sortKey="saldo" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
                           <SortTh label={S.dlStatus} sortKey="status" sort={sort} onSort={(k) => setSort((s) => toggleSort(s, k))} />
@@ -1798,7 +1760,6 @@ const finishTraining = async (t: StoreItem) => {
                             </td>
                             <td className="td font-mono text-steel-600" title="NIK = username login karyawan">{empNik(e)}</td>
                             <td className="td text-steel-600 max-w-[160px] truncate" title={String(e.role)}>{e.role}</td>
-                            <td className="td"><Badge tone="gray">{e.branch ?? "-"}</Badge></td>
                             <td className="td">
                               {e.contractEnd ? (
                                 <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -2024,78 +1985,6 @@ const finishTraining = async (t: StoreItem) => {
             </div>
           )}
 
-          {tab === "Mutasi" && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card className="p-5">
-                <h3 className="text-sm font-semibold text-navy-900">{S.mutasiTerakhir}</h3>
-                <SearchBox
-                  value={mutQ}
-                  onChange={setMutQ}
-                  placeholder={S.cardSearchPh}
-                  ariaLabel={S.cardSearchPh}
-                  className="mt-3 w-full"
-                />
-                <div className="mt-3 max-h-96 space-y-2.5 overflow-y-auto pr-1">
-                  {mutasiLog.filter((a) => rowMatches(a, mutQ, ["action", "target", "time"])).map((a) => (
-                    <div key={a.id} className="rounded-lg bg-surface p-2.5 text-sm">
-                      <p className="font-medium text-navy-900">{a.action}</p>
-                      <p className="text-xs text-steel-500">{a.target} · {a.time}</p>
-                    </div>
-                  ))}
-                  {mutasiLog.length === 0 && <p className="text-xs text-steel-400">{S.emptyMutasi}</p>}
-                </div>
-              </Card>
-              <Card className="p-5">
-                <h3 className="text-sm font-semibold text-navy-900">{S.perCabang}</h3>
-                <div className="mt-3 space-y-2">
-                  {branchCities.map((c) => (
-                    <div key={c} className="flex items-center justify-between text-sm">
-                      <span className="text-steel-600">{c}</span>
-                      <span className="font-semibold text-navy-900">{S.orangN.replace("{n}", String(data.employees.filter((e) => e.branch === c).length))}</span>
-                    </div>
-                  ))}
-                </div>
-                {canWriteMutasi && (
-                  <button className="btn-secondary mt-4 text-xs" onClick={() => setShowMutasi(true)}>{S.btnMutasiBaru}</button>
-                )}
-              </Card>
-            </div>
-          )}
-
-          {tab === "Org Chart" && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {orgGroups.map(([deptName, members]) => {
-                const head = members.find((m) => /manager/i.test(String(m.role))) ?? members[0];
-                const rest = members.filter((m) => m.id !== head?.id);
-                return (
-                  <Card key={deptName} className="p-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-navy-900">{deptName}</h3>
-                      <Badge tone="navy">{S.orangN.replace("{n}", String(members.length))}</Badge>
-                    </div>
-                    {head && (
-                      <div className="mt-3 rounded-xl border border-navy-200 bg-navy-50 p-3">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-navy-600">{S.orgKepala}</p>
-                        <p className="mt-0.5 font-semibold text-navy-900">{head.name}</p>
-                        <p className="text-xs text-steel-500">{head.role} · {head.branch}</p>
-                      </div>
-                    )}
-                    <div className="mt-2 space-y-1.5">
-                      {rest.map((m) => (
-                        <div key={m.id} className="flex items-center justify-between rounded-lg bg-surface px-2.5 py-1.5 text-sm">
-                          <span className="truncate text-steel-700" title={`${m.name} · ${m.role}`}>{m.name}</span>
-                          <span className="ml-2 shrink-0 text-xs text-steel-400">{m.role}</span>
-                        </div>
-                      ))}
-                      {rest.length === 0 && <p className="text-xs text-steel-400">{S.orgHanya}</p>}
-                    </div>
-                  </Card>
-                );
-              })}
-              {orgGroups.length === 0 && <EmptyState title={S.emptyOrgT} subtitle={S.emptyOrgS} />}
-            </div>
-          )}
-
           {tab === "Training" && (
             <div className="overflow-x-auto">
               <table className="w-full">
@@ -2164,87 +2053,18 @@ const finishTraining = async (t: StoreItem) => {
           )}
 
           {tab === "Surat & Impor" && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card className="p-5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-navy-900">{S.arsipT}</h3>
-                  <div className="flex items-center gap-2">
-                    <button className="btn-secondary text-xs" onClick={exportArsipSurat}>{S.btnExport}</button>
-                    <button className="btn-primary text-xs" onClick={() => { setSuratEditId(null); setSuratForm({ ...SURAT_KOSONG, tanggal: todayISO() }); pickJenis("SP 1"); setShowSurat(true); }}>{S.btnBuatSurat}</button>
-                  </div>
-                </div>
-                <p className="mt-1 text-xs text-steel-500">
-                  {locale === "en"
-                    ? `${arsipSurat.length} letter(s) in the shared archive. Each row can be previewed, edited and deleted.`
-                    : `${arsipSurat.length} surat di arsip bersama. Setiap baris bisa dipratinjau, diubah, dan dihapus.`}
-                </p>
-                <div className="mt-3 space-y-2.5">
-                  {arsipSurat.map((s) => (
-                    <div key={s.id} className="flex items-start justify-between gap-2 rounded-lg bg-surface p-2.5 text-sm">
-                      <div className="min-w-0">
-                        <p className="font-medium text-navy-900">{s.jenis} · {s.nama}</p>
-                        <p className="font-mono text-xs text-steel-500">{s.docNo ? `${String(s.docNo)} (${s.id})` : s.id} · {fmtTanggal(String(s.tanggal))}</p>
-                        <p className="text-[11px] text-steel-400">
-                          {s.fileUrl
-                            ? (locale === "en" ? "scan attached" : "pindai terlampir")
-                            : (locale === "en" ? "no scan - text only" : "tanpa pindai - teks saja")}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <button className="text-xs font-semibold text-ocean-600 underline" onClick={() => setSuratPreviewFor(s)}>
-                          {locale === "en" ? "Preview" : "Pratinjau"}
-                        </button>
-                        <button
-                          className="text-xs font-semibold text-navy-700 underline"
-                          onClick={() => openSuratEdit(s)}
-                          title={locale === "en" ? "Edit this letter" : "Ubah surat ini"}
-                        >
-                          {S.btnEdit}
-                        </button>
-                        <button className="text-xs font-semibold text-rose-600 underline" onClick={() => setDelSurat(s)}>
-                          {S.btnHapus}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  {arsipSurat.length === 0 && <p className="text-xs text-steel-400">{S.emptyArsip}</p>}
-                </div>
-              </Card>
-              <Card className="p-5">
-                <h3 className="text-sm font-semibold text-navy-900">{S.imporT}</h3>
-                <p className="mt-1 text-xs text-steel-500">
-                  {S.imporDesc}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button className="btn-secondary text-xs" onClick={downloadTemplate}>{S.btnTemplate}</button>
-                  <label className="btn-primary cursor-pointer text-xs">
-                    {S.btnImpor}
-                    <input
-                      type="file"
-                      accept=".csv"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void busy.run("importCSV", () => importCSV(f));
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                </div>
-                {importReport && (
-                  <div className="mt-3 rounded-xl bg-surface p-3 text-sm">
-                    <p className="font-semibold text-navy-900">{S.imporHasil.replace("{a}", String(importReport.ok)).replace("{b}", String(importReport.gagal.length))}</p>
-                    {importReport.gagal.length > 0 && (
-                      <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto text-xs text-rose-600">
-                        {importReport.gagal.map((g) => <li key={g}>{g}</li>)}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </Card>
-            </div>
-          )}
-        </div>
+            <SuratTab
+              arsipSurat={arsipSurat}
+              importReport={importReport}
+              onExport={exportArsipSurat}
+              onNew={() => { setSuratEditId(null); setSuratForm({ ...SURAT_KOSONG, tanggal: todayISO() }); pickJenis("SP 1"); setShowSurat(true); }}
+              onPreview={setSuratPreviewFor}
+              onEdit={openSuratEdit}
+              onDelete={setDelSurat}
+              onTemplate={downloadTemplate}
+              onImport={(f) => { void busy.run("importCSV", () => importCSV(f)); }}
+            />
+          )}        </div>
       </div>
 
       {/* ---------- modal karyawan ---------- */}
@@ -2275,25 +2095,29 @@ const finishTraining = async (t: StoreItem) => {
               <Field label={S.fNama}>
                 <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={S.phNamaHr} />
               </Field>
+              {/* Tanggal lahir opsional: karyawan lama banyak yang belum punya data ini. */}
+              <Field label={E.birthDate}>
+                <input type="date" className="input" max={todayISO()} value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} />
+              </Field>
               <Field label={E.gender}>
-                <select className="input" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
+                <Select className="input" value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
                   <option value="L">{E.male}</option><option value="P">{E.female}</option>
-                </select>
+                </Select>
               </Field>
               <Field label={E.education}>
-                <select className="input" value={form.education} onChange={(e) => setForm({ ...form, education: e.target.value })}>
+                <Select className="input" value={form.education} onChange={(e) => setForm({ ...form, education: e.target.value })}>
                   {EDUCATION.map((d) => <option key={d}>{d}</option>)}
-                </select>
+                </Select>
               </Field>
               <Field label={E.marital}>
-                <select className="input" value={form.marital} onChange={(e) => setForm({ ...form, marital: e.target.value })}>
+                <Select className="input" value={form.marital} onChange={(e) => setForm({ ...form, marital: e.target.value })}>
                   <option value="TK">{E.single}</option><option value="K">{E.married}</option>
-                </select>
+                </Select>
               </Field>
               <Field label={S.fTanggungan}>
-                <select className="input" value={form.dependents} onChange={(e) => setForm({ ...form, dependents: e.target.value })}>
+                <Select className="input" value={form.dependents} onChange={(e) => setForm({ ...form, dependents: e.target.value })}>
                   {["0", "1", "2", "3"].map((d) => <option key={d}>{d}</option>)}
-                </select>
+                </Select>
               </Field>
               <Field label={E.ptkpAuto} hint={E.ptkpHint}>
                 <input className="input bg-steel-50 font-mono text-xs" readOnly value={ptkpCode(form.marital, form.dependents)} />
@@ -2308,32 +2132,40 @@ const finishTraining = async (t: StoreItem) => {
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               <Field label={S.thJabatan}>
-                <input className="input" list="job-titles" title={E.jobHint} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder={S.phWelder} />
-                <datalist id="job-titles">{[...new Set(data.employees.map((x) => String(x.role ?? "")).filter(Boolean))].sort().map((r) => <option key={r} value={r} />)}</datalist>
+                {/* Pilih dari jabatan yang sudah dipakai, atau ketik jabatan baru.
+                    Sebelumnya <datalist> bawaan browser (tampil gelap, tanpa
+                    pencarian yang konsisten dengan form lain). */}
+                <SearchSelect value={form.role} onChange={(v) => setForm({ ...form, role: v })} allowCustom
+                  options={[...new Set([...PIMPRO_TITLES, ...data.employees.map((x) => String(x.role ?? "").trim()).filter(Boolean)])].sort((a, b) => a.localeCompare(b)).map((r) => ({ value: r, label: r, subLabel: PIMPRO_TITLES.includes(r) ? E.jobPimpro : undefined }))}
+                  placeholder={S.phWelder} ariaLabel={S.thJabatan} emptyText={E.jobHint} />
+              </Field>
+              <Field label={E.workHoursOwn} hint={E.workHoursOwnHint}>
+                <div className="flex items-center gap-2">
+                  <TimeInput24 value={form.workStart} onChange={(v) => setForm({ ...form, workStart: v })} ariaLabel={E.workStartLbl} placeholder="08:00" />
+                  <span className="text-steel-400" aria-hidden>-</span>
+                  <TimeInput24 value={form.workEnd} onChange={(v) => setForm({ ...form, workEnd: v })} ariaLabel={E.workEndLbl} placeholder="17:00" />
+                </div>
               </Field>
               <Field label={S.fDept}>
-                <select className="input" value={form.dept} onChange={(e) => setForm({ ...form, dept: e.target.value })}>
+                <Select className="input" value={form.dept} onChange={(e) => setForm({ ...form, dept: e.target.value })}>
                   {DEPT_OPTIONS.map((d) => <option key={d}>{d}</option>)}
-                </select>
+                </Select>
               </Field>
               {/* #97: prototype satu cabang - cabang terkunci ke Samarinda, tanpa pilihan. */}
-              <Field label={S.fCabang}>
-                <input className="input bg-surface" value={form.branch} readOnly aria-readonly="true" />
-              </Field>
               {/* Karyawan baru selalu Aktif; perubahan status hanya saat mengubah data yang sudah ada. */}
               {editingId !== null && (
                 <Field label={S.dlStatus}>
-                  <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                  <Select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
                     <option>Aktif</option>
                     <option>Nonaktif</option>
                     <option>Cuti</option>
-                  </select>
+                  </Select>
                 </Field>
               )}
               <Field label={S.fTipeKaryawan}>
-                <select className="input" value={form.tipe} onChange={(e) => setForm({ ...form, tipe: e.target.value })}>
+                <Select className="input" value={form.tipe} onChange={(e) => setForm({ ...form, tipe: e.target.value })}>
                   {[...TIPE_KARYAWAN, ...(TIPE_KARYAWAN.includes(form.tipe) ? [] : [form.tipe])].map((t) => <option key={t}>{t}</option>)}
-                </select>
+                </Select>
               </Field>
               <Field label={S.fJoin}>
                 <input type="date" className="input" value={form.join} onChange={(e) => setForm({ ...form, join: e.target.value })} />
@@ -2418,7 +2250,7 @@ const finishTraining = async (t: StoreItem) => {
       >
         <div className="space-y-3">
           <Field label={S.fKaryawan} required>
-            <select
+            <Select
               className="input"
               value={leaveForm.employeeId}
               disabled={leaveFinalEdit}
@@ -2428,18 +2260,18 @@ const finishTraining = async (t: StoreItem) => {
               {scopedEmployees.map((e) => (
                 <option key={e.id} value={e.id}>{S.optSisa.replace("{a}", String(e.name)).replace("{n}", String(saldoCuti(e.id)))}</option>
               ))}
-            </select>
+            </Select>
           </Field>
           <FormGrid>
             <Field label={S.thTipe} hint={reducesLeaveBalance(leaveForm.type) ? S.hintCutiPotong : S.hintCutiTidakPotong}>
-              <select
+              <Select
                 className="input"
                 value={leaveForm.type}
                 disabled={leaveFinalEdit}
                 onChange={(e) => setLeaveForm({ ...leaveForm, type: e.target.value })}
               >
                 {LEAVE_TYPES.map((t) => <option key={t}>{t}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fDurasi}><input className="input" value={S.daysN.replace("{n}", String(leaveDays))} disabled /></Field>
             <Field label={S.fDari}>
@@ -2537,45 +2369,6 @@ const finishTraining = async (t: StoreItem) => {
         }}
       />
 
-      {/* ---------- modal mutasi ---------- */}
-      <Modal
-        open={showMutasi}
-        onClose={() => setShowMutasi(false)}
-        title={S.mMutT}
-        subtitle={S.mMutS}
-        footer={
-          <>
-            <button className="btn-secondary" onClick={() => setShowMutasi(false)}>{S.btnBatal}</button>
-            <button className="btn-primary" onClick={saveMutasi}>{S.btnSimpanMutasi}</button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <Field label={S.fKaryawan}>
-            <select className="input" value={mutasiForm.employeeId} onChange={(e) => setMutasiForm({ ...mutasiForm, employeeId: e.target.value })}>
-              <option value="">{S.optPilih}</option>
-              {data.employees.map((e) => (
-                <option key={e.id} value={e.id}>{S.optMutasi.replace("{a}", String(e.name)).replace("{b}", String(e.dept)).replace("{c}", String(e.branch)).replace("{d}", String(e.role))}</option>
-              ))}
-            </select>
-          </Field>
-          <FormGrid>
-            <Field label={S.fDeptBaru}>
-              <select className="input" value={mutasiForm.dept} onChange={(e) => setMutasiForm({ ...mutasiForm, dept: e.target.value })}>
-                {DEPT_OPTIONS.map((d) => <option key={d}>{d}</option>)}
-              </select>
-            </Field>
-            <Field label={S.fCabangBaru}>
-              <select className="input" value={mutasiForm.branch} onChange={(e) => setMutasiForm({ ...mutasiForm, branch: e.target.value })}>
-                {branchCities.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </Field>
-            <Field label={S.fJabatanBaru}><input className="input" value={mutasiForm.role} onChange={(e) => setMutasiForm({ ...mutasiForm, role: e.target.value })} placeholder={S.phForeman} /></Field>
-            <Field label={S.fTglMutasi}><input type="date" className="input" value={mutasiForm.date} onChange={(e) => setMutasiForm({ ...mutasiForm, date: e.target.value })} /></Field>
-          </FormGrid>
-          <Field label={S.fAlasan}><input className="input" value={mutasiForm.reason} onChange={(e) => setMutasiForm({ ...mutasiForm, reason: e.target.value })} placeholder={S.phAlasanMut} /></Field>
-        </div>
-      </Modal>
 
       {/* ---------- modal training ---------- */}
       <Modal
@@ -2699,17 +2492,17 @@ const finishTraining = async (t: StoreItem) => {
         <div className="space-y-3">
           <FormGrid>
             <Field label={S.fKaryawan}>
-              <select className="input" value={suratForm.employeeId} onChange={(e) => pickJenis(suratForm.jenis, e.target.value)}>
+              <Select className="input" value={suratForm.employeeId} onChange={(e) => pickJenis(suratForm.jenis, e.target.value)}>
                 <option value="">{S.optPilih}</option>
                 {data.employees.map((e) => (
                   <option key={e.id} value={e.id}>{e.name} · {e.role}</option>
                 ))}
-              </select>
+              </Select>
             </Field>
             <Field label={S.fJenisSurat}>
-              <select className="input" value={suratForm.jenis} onChange={(e) => pickJenis(e.target.value)}>
+              <Select className="input" value={suratForm.jenis} onChange={(e) => pickJenis(e.target.value)}>
                 {SURAT_JENIS.map((s) => <option key={s} value={s}>{E.jenis[s as keyof typeof E.jenis] ?? s}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={S.thTanggal}><input type="date" className="input font-mono" value={suratForm.tanggal} onChange={(e) => setSuratForm({ ...suratForm, tanggal: e.target.value })} /></Field>
             <Field label={E.docNo}><input className="input font-mono" value={suratForm.docNo} onChange={(e) => setSuratForm({ ...suratForm, docNo: e.target.value })} placeholder="001/HRD-SP/SB-SMD/X/2026" /></Field>

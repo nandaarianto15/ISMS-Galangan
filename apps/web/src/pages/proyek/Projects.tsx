@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Plus, Anchor, Wallet, TrendingUp, Clock, Trash2, Eye, Filter } from "lucide-react";
+import { Plus, Anchor, Wallet, TrendingUp, Clock, Trash2, Eye, Filter, Pencil } from "lucide-react";
 import {
   Card,
   PageHeader,
@@ -76,7 +76,7 @@ const prioritasTone: Record<string, "gray" | "blue" | "amber" | "red"> = {
 };
 
 /* Batch koleksi modul Proyek untuk useModuleSync (pengganti resync penuh). */
-const PRJ_COLS: CollectionKey[] = ["activities", "clients", "drydocks", "employees", "projects", "vessels", "boq", "risks", "workOrders"];
+const PRJ_COLS: CollectionKey[] = ["activities", "clients", "drydocks", "employees", "projects", "vessels", "boq", "risks", "workOrders", "invoices"];
 
 export default function Projects() {
   const { locale } = useT();
@@ -92,6 +92,20 @@ export default function Projects() {
   const notified = useMemo(() => new Set(modAlert.items.map((a) => a.rowId)), [modAlert.items]);
   const navigate = useNavigate();
   const projects = data.projects;
+  /* Invoice terhubung lewat KODE proyek (bukan nama kapal). Bila nama proyek
+     diedit (mis. "TB HARITA 8 (DP1) Jasa" -> "TB HARITA 18"), keterangan asli
+     tetap terbaca dari invoice-nya: no. invoice + nama di invoice. */
+  const invoicesByProject = useMemo(() => {
+    const m = new Map<string, { no: string; label: string }[]>();
+    for (const inv of data.invoices ?? []) {
+      const pid = String(inv.project ?? "");
+      if (!pid) continue;
+      const arr = m.get(pid) ?? [];
+      arr.push({ no: String(inv.noInv ?? inv.id), label: String(inv.vessel ?? "") });
+      m.set(pid, arr);
+    }
+    return m;
+  }, [data.invoices]);
   const [filter, setFilter] = useState("Semua");
   const [statusFilter, setStatusFilter] = useState("Semua");
   const [tahapFilter, setTahapFilter] = useState("Semua");
@@ -111,6 +125,7 @@ export default function Projects() {
   const [showAdd, setShowAdd] = useState(false);
   // Hapus proyek via ConfirmModal + daftar pemakai (blokir bila dirujuk PO/invoice/WBS).
   const [delProject, setDelProject] = useState<StoreItem | null>(null);
+  const [editProject, setEditProject] = useState<StoreItem | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   /* Fetch per-batch modul (pengganti resync penuh). */
   useModuleSync(PRJ_COLS);
@@ -376,6 +391,12 @@ export default function Projects() {
                       <span className="block">
                         <p className="font-semibold text-navy-900">{p.vessel}</p>
                         <p className="font-mono text-xs text-steel-500">{p.id}</p>
+                        {(invoicesByProject.get(String(p.id)) ?? []).map((iv) => (
+                          <p key={iv.no} className="text-[11px] text-steel-500">
+                            {S.prjInvRef.replace("{a}", iv.no)}
+                            {iv.label && iv.label.trim().toLowerCase() !== String(p.vessel ?? "").trim().toLowerCase() ? ` · ${iv.label}` : ""}
+                          </p>
+                        ))}
                       </span>
                     </td>
                     <td className="td text-steel-600">{p.client}</td>
@@ -430,6 +451,15 @@ export default function Projects() {
                           ariaLabel={`${S.btnDetail} ${p.id}`}
                           onClick={() => navigate(`/proyek/${p.id}`, { state: { from: "/proyek" } })}
                         />
+                        {canWriteProjects && (
+                          <RowAction
+                            icon={Pencil}
+                            tone="neutral"
+                            label={S.prjEditBtn}
+                            ariaLabel={`${S.prjEditBtn} ${p.id}`}
+                            onClick={() => setEditProject(p)}
+                          />
+                        )}
                         {canDeleteProjects && (
                           <RowAction
                             icon={Trash2}
@@ -462,6 +492,18 @@ export default function Projects() {
         employees={data.employees}
         docks={data.drydocks}
         add={add}
+      />
+      <ProjectAddModal
+        open={editProject !== null}
+        onClose={() => setEditProject(null)}
+        S={S}
+        projects={projects}
+        vessels={data.vessels}
+        clients={data.clients}
+        employees={data.employees}
+        docks={data.drydocks}
+        add={add}
+        editing={editProject}
       />
 
       <ConfirmModal

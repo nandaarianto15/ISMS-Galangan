@@ -25,6 +25,7 @@ import {
 } from "../../components/ui";
 import { TimeInput24 } from "../../components/TimeInput24";
 import type { SortState } from "../../components/ui";
+import { SearchSelect } from "../../components/SearchSelect";
 import { useStore } from "../../data/store";
 import { n_emp } from "../../i18n/n_emp";
 import type { StoreItem } from "../../data/store";
@@ -36,6 +37,7 @@ import { cmpJam, fmtJam24, norm24 } from "../../utils/time24";
 import { createdAtOf, lastTouchedAt } from "../../utils/timestamps";
 import { useT } from "../../i18n/LanguageContext";
 import { n_qc } from "../../i18n/n_qc";
+import { Select } from "../../components/inputs/Select";
 
 /* Akun login yang tertaut ke karyawan ini (baca /api/users, best-effort:
    non-direktur dapat 403 → tampil "-"). */
@@ -167,6 +169,10 @@ export default function KaryawanDetail() {
   const [delRow, setDelRow] = useState<{ kind: "documents" | "attendance" | "leaves"; row: StoreItem } | null>(null);
 
   const emp = useMemo(() => data.employees.find((e) => e.id === id), [data.employees, id]);
+  const bpjs = useMemo(() => {
+    const b = emp?.bpjsTk;
+    return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : null;
+  }, [emp]);
 
   const attendanceAll = useMemo(() => {
     if (!emp) return [];
@@ -502,7 +508,7 @@ export default function KaryawanDetail() {
       </Link>
       <PageHeader
         title={String(emp.name)}
-        subtitle={`${emp.id} · NIK ${String(emp.username ?? emp.id)} · ${emp.role} · ${emp.dept} · ${emp.branch}`}
+        subtitle={`${emp.id} · NIK ${String(emp.username ?? emp.id)} · ${emp.role} · ${emp.dept}`}
         icon={<User className="h-5 w-5" />}
         actions={<StatusBadge status={String(emp.status)} />}
       />
@@ -520,8 +526,8 @@ export default function KaryawanDetail() {
           <dl className="dl-div mt-3 text-sm">
             <div className="flex justify-between"><dt className="text-steel-500">{S.thJabatan}</dt><dd className="font-medium text-navy-900">{String(emp.role)}</dd></div>
             <div className="flex justify-between"><dt className="text-steel-500">{S.fDept}</dt><dd className="font-medium">{String(emp.dept)}</dd></div>
-            <div className="flex justify-between"><dt className="text-steel-500">{S.fCabang}</dt><dd className="font-medium">{String(emp.branch ?? "-")}</dd></div>
             <div className="flex justify-between"><dt className="text-steel-500">{S.dlTipe}</dt><dd><Badge tone="gray">{String(emp.tipe ?? "-")}</Badge></dd></div>
+            {emp.birthDate ? <div className="flex justify-between"><dt className="text-steel-500">{E.birthDate}</dt><dd className="font-medium">{fmtTanggal(String(emp.birthDate))}</dd></div> : null}
             <div className="flex justify-between"><dt className="text-steel-500">{S.dlJoin}</dt><dd className="font-medium">{fmtTanggal(String(emp.join))}</dd></div>
             <div className="flex justify-between"><dt className="text-steel-500">{S.fContractEnd}</dt><dd className="font-medium">{emp.contractEnd ? fmtTanggal(String(emp.contractEnd)) : "-"}</dd></div>
             <div className="flex justify-between"><dt className="text-steel-500">{S.dlPtkp}</dt><dd className="font-medium">{String(emp.ptkpStatus ?? "-")} · {S.tanggunganN.replace("{n}", String(Number(emp.dependents ?? 0)))}</dd></div>
@@ -532,6 +538,26 @@ export default function KaryawanDetail() {
               <div className="flex justify-end pt-2"><button type="button" className="btn-secondary text-xs" onClick={() => void setLeavePin()}>{E.pinBtn}</button></div>
             )}
           </dl>
+          {/* Rincian iuran BPJS TK per karyawan, diimpor dari laporan rincian iuran
+              BPJS (Formulir 2 PU). Disimpan sebagai snapshot periode di data karyawan
+              karena modul Payroll belum punya slip untuk periode tersebut. */}
+          <h3 className="mt-4 text-sm font-semibold text-navy-900">{E.bpjsTitle}</h3>
+          {bpjs ? (
+            <dl className="dl-div mt-2 text-sm">
+              <p className="pb-1 text-xs text-steel-500">{E.bpjsPeriod.replace("{p}", fmtBulan(String(bpjs.periode ?? "")))}</p>
+              {bpjs.kepesertaan ? <div className="flex justify-between"><dt className="text-steel-500">{E.bpjsSince}</dt><dd className="font-medium">{fmtTanggal(String(bpjs.kepesertaan))}</dd></div> : null}
+              {([
+                [E.bpjsWage, bpjs.upah], [E.bpjsJkk, bpjs.jkk], [E.bpjsJkm, bpjs.jkm],
+                [E.bpjsJhtCo, bpjs.jhtPerusahaan], [E.bpjsJhtEmp, bpjs.jhtKaryawan],
+                [E.bpjsJpCo, bpjs.jpPerusahaan], [E.bpjsJpEmp, bpjs.jpKaryawan],
+              ] as const).map(([label, v]) => (
+                <div key={label} className="flex justify-between"><dt className="text-steel-500">{label}</dt><dd className="font-medium">{fmtRupiah(Number(v || 0))}</dd></div>
+              ))}
+              <div className="flex justify-between"><dt className="font-semibold text-navy-900">{E.bpjsTotal}</dt><dd className="font-semibold text-navy-900">{fmtRupiah(Number(bpjs.total || 0))}</dd></div>
+            </dl>
+          ) : (
+            <p className="mt-2 text-xs text-steel-500">{E.bpjsNone}</p>
+          )}
           {/* Riwayat kontrak dari arsip surat (F3-L-05): terbaru di atas. */}
           <h3 className="mt-4 text-sm font-semibold text-navy-900">{E.contractHistory}</h3>
           {kontrakHistory.length === 0 ? (
@@ -573,8 +599,8 @@ export default function KaryawanDetail() {
             {skills.length === 0 && <span className="text-xs text-steel-400">{S.emptySkill}</span>}
           </div>
           <div className="mt-3 space-y-2 border-t border-steel-100 pt-3">
-            <input className="input" list="skill-list" value={skillInput} onChange={(e) => setSkillInput(e.target.value)} placeholder={S.phSkill} />
-            <datalist id="skill-list">{allSkills.map((s) => <option key={s} value={s} />)}</datalist>
+            <SearchSelect allowCustom value={skillInput} onChange={setSkillInput} ariaLabel={S.phSkill} placeholder={S.phSkill}
+              options={allSkills.map((sk) => ({ value: sk, label: sk }))} />
             <label className="flex items-center gap-2 text-xs text-steel-500">
               {E.skillLevel}
               <input type="range" min={0} max={100} step={5} className="flex-1" value={skillForm.pct} onChange={(e) => setSkillForm({ ...skillForm, pct: Number(e.target.value) })} aria-label={E.skillLevel} />
@@ -912,19 +938,19 @@ export default function KaryawanDetail() {
           <Field label={S.fJudulDok} required><input className="input" value={docForm.title} onChange={(e) => setDocForm({ ...docForm, title: e.target.value })} placeholder={S.phDok} /></Field>
           <FormGrid>
             <Field label={S.thTipe}>
-              <select className="input" value={docForm.type} onChange={(e) => setDocForm({ ...docForm, type: e.target.value })}>
+              <Select className="input" value={docForm.type} onChange={(e) => setDocForm({ ...docForm, type: e.target.value })}>
                 <option>Kontrak</option>
                 <option>Sertifikat</option>
                 <option>Identitas</option>
                 <option>Lainnya</option>
-              </select>
+              </Select>
             </Field>
             <Field label={S.dlStatus}>
-              <select className="input" value={docForm.status} onChange={(e) => setDocForm({ ...docForm, status: e.target.value })}>
+              <Select className="input" value={docForm.status} onChange={(e) => setDocForm({ ...docForm, status: e.target.value })}>
                 <option>Berlaku</option>
                 <option>Draft</option>
                 <option>Kedaluwarsa</option>
-              </select>
+              </Select>
             </Field>
           </FormGrid>
           <Field label={locale === "en" ? "File URL" : "URL berkas"}>
@@ -957,20 +983,20 @@ export default function KaryawanDetail() {
           <FormGrid>
             <Field label={S.thTanggal} required><input type="date" className="input" value={attForm.date} onChange={(e) => setAttForm({ ...attForm, date: e.target.value })} /></Field>
             <Field label={S.thShift}>
-              <select className="input" value={attForm.shift} onChange={(e) => setAttForm({ ...attForm, shift: e.target.value })}>
+              <Select className="input" value={attForm.shift} onChange={(e) => setAttForm({ ...attForm, shift: e.target.value })}>
                 <option>Pagi</option>
                 <option>Siang</option>
                 <option>Malam</option>
-              </select>
+              </Select>
             </Field>
             <Field label={S.dlStatus}>
-              <select className="input" value={attForm.status} onChange={(e) => setAttForm({ ...attForm, status: e.target.value })}>
+              <Select className="input" value={attForm.status} onChange={(e) => setAttForm({ ...attForm, status: e.target.value })}>
                 <option>Hadir</option>
                 <option>Izin</option>
                 <option>Sakit</option>
                 <option>Alpha</option>
                 <option>Cuti</option>
-              </select>
+              </Select>
             </Field>
             <Field label={locale === "en" ? "Overtime (hours)" : "Lembur (jam)"}>
               <input type="number" min={0} max={8} step={0.5} className="input" value={attForm.overtime} onChange={(e) => setAttForm({ ...attForm, overtime: e.target.value })} />
@@ -1009,13 +1035,13 @@ export default function KaryawanDetail() {
               )}
               <FormGrid>
                 <Field label={S.thTipe} hint={approved ? (locale === "en" ? "Locked" : "Terkunci") : undefined}>
-                  <select className="input" value={leaveForm.type} disabled={approved} onChange={(e) => setLeaveForm({ ...leaveForm, type: e.target.value })}>
+                  <Select className="input" value={leaveForm.type} disabled={approved} onChange={(e) => setLeaveForm({ ...leaveForm, type: e.target.value })}>
                     <option>Tahunan</option>
                     <option>Sakit</option>
                     <option>Izin</option>
                     <option>Cuti Mellon</option>
                     <option>Pengantin</option>
-                  </select>
+                  </Select>
                 </Field>
                 <Field label={locale === "en" ? "Days" : "Jumlah hari"} hint={approved ? (locale === "en" ? "Locked" : "Terkunci") : undefined}>
                   <input type="number" min={0} className="input" value={leaveForm.days} disabled={approved} onChange={(e) => setLeaveForm({ ...leaveForm, days: e.target.value })} />

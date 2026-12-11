@@ -93,7 +93,10 @@ export function stampWbsRoles(before: unknown, after: unknown, role: string): un
  *  adalah satu-satunya sumber; aturan yang sama dipakai picker di web. */
 export function isProjectManagerTitle(title: unknown): boolean {
   const t = str(title).toLowerCase();
-  return t.includes("project manager") || t.includes("manajer proyek") || /(^|[^a-z])pm([^a-z]|$)/.test(t);
+  /* 18 Nov 2026: galangan juga menunjuk "Pimpinan Proyek" (pimpro) dan
+     "Engineer Supervisor" sebagai pimpinan proyek. */
+  return t.includes("project manager") || t.includes("manajer proyek") || t.includes("pimpinan proyek")
+    || t.includes("engineer supervisor") || /(^|[^a-z])(pm|pimpro)([^a-z]|$)/.test(t);
 }
 
 /** #82: manager proyek yang baru ditetapkan harus karyawan aktif berjabatan PM.
@@ -128,6 +131,16 @@ export function catalogStockGuardError(table: string, data: Data): string | null
     return "Material baru tidak boleh memiliki stok awal lewat katalog; stok diisi melalui penerimaan barang PO";
   }
   return null;
+}
+
+/** #321: stok material tidak boleh negatif. Baris lama yang sudah minus tetap
+ *  bisa diedit selama stok tidak diturunkan lagi (tidak memblokir koreksi). */
+export function negativeStockError(table: string, before: Data | null, after: Data): string | null {
+  if (table !== "inventory" || after.stock === undefined) return null;
+  const next = Number(after.stock);
+  if (!Number.isFinite(next) || next >= 0) return null;
+  if (before && next >= Number(before.stock)) return null;
+  return "Stok tidak boleh minus; kuantitas keluar melebihi stok yang tersedia";
 }
 
 /** BOM per proyek (ADR-0020): kebutuhan > 0 dan satu material hanya sekali per

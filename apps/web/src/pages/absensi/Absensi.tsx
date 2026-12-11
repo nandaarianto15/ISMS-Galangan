@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ID_MON } from "../../utils/monthAxis";
-import { CalendarCheck, Download, CircleCheck, Trash2 } from "lucide-react";
+import { CalendarCheck, Download, CircleCheck, Plus, Trash2 } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import {
   Badge,
@@ -32,7 +32,6 @@ import { useStore } from "../../data/store";
 import { findUsages } from "../../utils/usages";
 import type { StoreItem } from "../../data/store";
 import { fmtJumlah, fmtTanggal, todayISO } from "../../utils/format";
-import { attendanceSeries } from "../../data";
 import { useT } from "../../i18n/LanguageContext";
 import { n_misc } from "../../i18n/n_misc";
 import { exportExcel } from "../../utils/export";
@@ -85,14 +84,27 @@ function otStatusOf(a: StoreItem): string {
 
 import MonthlyRecap from "./MonthlyRecap";
 import DeviceImport from "./DeviceImport";
+import DeviceManager from "./DeviceManager";
+import ManualEntryModal from "./ManualEntryModal";
+import { DailySummary } from "./DeviceDaily";
+import DeviceLogs from "./DeviceLogs";
+import YearlyRecap from "./YearlyRecap";
+import { hasPermission, useAuth } from "../../auth/auth";
+import { isBackendConfigured } from "../../services/http";
 import { n_emp } from "../../i18n/n_emp";
+import { Select } from "../../components/inputs/Select";
 
 export default function Absensi() {
   const { data, add, update, remove, log, branch, setBranch, inBranch } = useStore();
   const { locale } = useT();
   const S = n_misc[locale];
   // F3-L-07: halaman langsung membuka rekap bulanan.
-  const [tab, setTab] = useState("Bulanan");
+  const [tab, setTab] = useState("Rekap");
+  /* Tab "Mesin" (ADR-0025): sama dengan izin pendaftaran alat - tulis absensi
+     dan karyawan, dan hanya bila tersambung server (data mesin ada di server). */
+  const { user } = useAuth();
+  const canManageDevices = isBackendConfigured()
+    && hasPermission(user?.permissions, "attendance", "w") && hasPermission(user?.permissions, "employees", "w");
 
   /* ---------- catat ---------- */
   const [date, setDate] = useState(todayISO());
@@ -115,6 +127,7 @@ export default function Absensi() {
      satu baris adalah menggulir. */
   const [catatQ, setCatatQ] = useState("");
   const [rekapQ, setRekapQ] = useState("");
+  const [manualOpen, setManualOpen] = useState(false);
   const [detailQ, setDetailQ] = useState("");
 
   const branchCities = useMemo(() => data.branches.map((b) => String(b.city)), [data.branches]);
@@ -308,9 +321,9 @@ export default function Absensi() {
   );
   const sortedRekap = useMemo(() => sortRows(
     summary.filter((row) => rowMatches(
-      { name: String(row.emp.name ?? ""), id: String(row.emp.id ?? ""), branch: String(row.emp.branch ?? "") } as unknown as Record<string, unknown>,
+      { name: String(row.emp.name ?? ""), id: String(row.emp.id ?? ""), nik: String(row.emp.username ?? ""), role: String(row.emp.role ?? ""), dept: String(row.emp.dept ?? "") } as unknown as Record<string, unknown>,
       rekapQ,
-      ["name", "id", "branch"],
+      ["name", "id", "nik", "role", "dept"],
     )),
     sort2,
     (row, k) => {
@@ -327,12 +340,13 @@ export default function Absensi() {
       case "pct": return Number(r.pct);
       default: return "";
     }
-  }), [summary, sort2]);
-  const rekapPager = usePager(summary.length);
+  }), [summary, sort2, rekapQ]);
+  // Pager mengikuti hasil pencarian (sebelumnya jumlah semua karyawan, dan daftar tidak dihitung ulang saat mengetik).
+  const rekapPager = usePager(sortedRekap.length);
   useEffect(() => {
     rekapPager.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month, branch, tab]);
+  }, [month, branch, tab, rekapQ]);
 
   const kpiHadir = monthRecords.filter((a) => a.status === "Hadir").length;
   const kpiTelat = monthRecords.filter((a) => a.status === "Hadir" && isLate(String(a.checkIn), String(a.shift ?? ""))).length;
@@ -370,13 +384,9 @@ export default function Absensi() {
     });
   }, [data.attendance, locale]);
   const trenValid = attendanceTrend.some((d) => d.tingkat !== null);
-  /* Fallback ke data contoh HANYA saat belum ada satu pun catatan absensi
-     (mis. instalasi baru / demo). Fallback diberi penanda supaya UI bisa
-     menampilkannya sebagai data contoh - bukan menyamar sebagai angka asli. */
-  const trenSample = !trenValid && attendanceSeries.length > 0;
-  const trenShown = trenValid
-    ? attendanceTrend
-    : attendanceSeries.map((d) => ({ month: String(d.month), tingkat: Number(d.tingkat), catatan: 0 }));
+  /* Audit 11 Nov: tanpa catatan absensi grafik disembunyikan, tidak lagi
+     menampilkan angka referensi (data contoh) yang bisa disangka data asli. */
+  const trenShown = attendanceTrend;
 
   const exportRekap = () => {
     const head = ["Karyawan", "Hadir", "Izin", "Sakit", "Cuti", "Alpa", "Lembur (jam)", "Telat", "Kehadiran %"];
@@ -474,9 +484,12 @@ export default function Absensi() {
 
       <div className="card">
         <DeviceImport />
-        <Tabs tabs={["Bulanan", "Catat", "Rekap"]} active={tab} onChange={setTab} labels={{ Bulanan: n_emp[locale].tabRecap, Catat: S.tabRecord, Rekap: S.tabRecap }} />
+        {/* Tab "Catat" (tabel seluruh karyawan) digantikan tombol + modal per
+            karyawan di tab Rekap (permintaan 19 Nov). */}
+        {/* Struktur tab (permintaan 19 Nov): Rekap (tahunan/bulanan/harian dalam
+            satu tab), Log Absen Mesin, Detail Mesin, User Settings. */}
+        <Tabs tabs={canManageDevices ? ["Rekap", "LogMesin", "Mesin", "Users"] : ["Rekap"]} active={tab} onChange={setTab} labels={{ Rekap: S.tabRecap, Mesin: n_emp[locale].tabDevices, LogMesin: n_emp[locale].tabDeviceLogs, Users: n_emp[locale].tabUserSettings }} />
         <div className="p-4">
-          {tab === "Bulanan" && <MonthlyRecap />}
           {tab === "Catat" && (
             <div>
               <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -485,10 +498,10 @@ export default function Absensi() {
                   <input type="date" className="input w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
                 </label>
                 {/* F3-L-07: tanpa shift — jam kerja standar dari pengaturan; nilai shift lama tetap "Pagi". */}
-                <select className="input w-auto" value={branch} onChange={(e) => setBranch(e.target.value)} aria-label={S.branchFilterShortAria}>
+                <Select className="input w-auto" value={branch} onChange={(e) => setBranch(e.target.value)} aria-label={S.branchFilterShortAria}>
                   <option value="SEMUA">{S.allBranches}</option>
                   {branchCities.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
+                </Select>
               </div>
               {/* Search per tabel (A2). Ketiganya bisa panjang sebanyak jumlah
                   karyawan atau jumlah hari absensi, dan tanpa pencarian
@@ -541,9 +554,9 @@ export default function Absensi() {
                               <p className="text-xs text-steel-500 font-mono">{e.id} · {e.branch}</p>
                             </td>
                             <td className="td">
-                              <select className="input w-auto py-1.5 text-sm" value={r.status} onChange={(ev) => setRow(e.id, { status: ev.target.value })}>
+                              <Select className="input w-auto py-1.5 text-sm" value={r.status} onChange={(ev) => setRow(e.id, { status: ev.target.value })}>
                                 {STATUS.map((s) => <option key={s}>{s}</option>)}
-                              </select>
+                              </Select>
                             </td>
                             <td className="td">
                               <TimeInput className="w-auto py-1.5 text-sm" value={norm24(r.checkIn)} disabled={!hadir} ariaLabel={`${S.sortIn} ${e.name}`} onChange={(v) => setRow(e.id, { checkIn: v })} />
@@ -595,25 +608,15 @@ export default function Absensi() {
           )}
 
           {tab === "Rekap" && (
-            <div>
-              <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <KpiCard label={S.kpiAttendanceRate} value={`${kpiPct.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`} hint={S.monthHint.replace("{n}", month)} chip="teal" />
-                <KpiCard label={S.kpiTotalPresent} value={fmtJumlah(kpiHadir)} hint={S.recordsHint.replace("{n}", fmtJumlah(monthRecords.length))} chip="navy" />
-                <KpiCard label={S.kpiLateCount} value={fmtJumlah(kpiTelat)} hint={S.lateHint} chip="rose" />
-                <KpiCard label={S.kpiTotalOvertime} value={`${fmtJumlah(Math.round(kpiLembur * 10) / 10)} jam`} hint={S.approvedOnlyPayroll} chip="amber" />
-              </div>
-
-              {(trenValid || trenSample) && (
+            <div className="space-y-8">
+              {/* Tren 12 bulan paling atas (permintaan CTO 19 Nov). */}
+              {trenValid && (
                 <Card className="mb-4 p-5" data-export-hide>
                   <CardHeader
                     title={locale === "en" ? "Attendance trend (12 months)" : "Tren Kehadiran (12 bulan)"}
-                    subtitle={trenSample
-                      ? (locale === "en"
-                        ? "SAMPLE DATA - no attendance record yet, showing reference figures"
-                        : "DATA CONTOH - belum ada catatan absensi, menampilkan angka referensi")
-                      : (locale === "en"
-                        ? "Attendance rate per month from real attendance records, not hardcoded"
-                        : "Tingkat kehadiran per bulan dari baris absensi nyata, bukan angka hardcode")}
+                    subtitle={locale === "en"
+                      ? "Attendance rate per month from real attendance records, not hardcoded"
+                      : "Tingkat kehadiran per bulan dari baris absensi nyata, bukan angka hardcode"}
                   />
                   <div className="mt-3 h-64">
                     <ResponsiveContainer width="100%" height="100%">
@@ -654,6 +657,30 @@ export default function Absensi() {
                   </div>
                 </Card>
               )}
+              <section aria-labelledby="rk-year">
+                <h3 id="rk-year" className="mb-3 text-base font-semibold text-navy-900">1. {n_emp[locale].secYear}</h3>
+                <YearlyRecap />
+              </section>
+              <section aria-labelledby="rk-month" className="border-t border-steel-100 pt-6">
+                <h3 id="rk-month" className="mb-3 text-base font-semibold text-navy-900">2. {n_emp[locale].secMonth}</h3>
+                {/* Header + KPI bulanan di deret atas section Rekap Bulanan. */}
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-navy-900">{n_emp[locale].rekapTitle}</h3>
+                  <p className="text-xs text-steel-500">{n_emp[locale].rekapSub.replace("{m}", month)}</p>
+                </div>
+                <button type="button" className="btn-primary text-sm" onClick={() => setManualOpen(true)}><Plus className="h-4 w-4" aria-hidden /> {n_emp[locale].manBtnOpen}</button>
+              </div>
+              <ManualEntryModal open={manualOpen} onClose={() => setManualOpen(false)} employees={activeEmps} />
+              <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <KpiCard label={S.kpiAttendanceRate} value={`${kpiPct.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`} hint={S.monthHint.replace("{n}", month)} chip="teal" />
+                <KpiCard label={S.kpiTotalPresent} value={fmtJumlah(kpiHadir)} hint={S.recordsHint.replace("{n}", fmtJumlah(monthRecords.length))} chip="navy" />
+                <KpiCard label={S.kpiLateCount} value={fmtJumlah(kpiTelat)} hint={S.lateHint} chip="rose" />
+                <KpiCard label={S.kpiTotalOvertime} value={`${fmtJumlah(Math.round(kpiLembur * 10) / 10)} jam`} hint={S.approvedOnlyPayroll} chip="amber" />
+              </div>
+                <MonthlyRecap />
+              </section>
+            <div>
 
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <FilterPopover
@@ -668,10 +695,10 @@ export default function Absensi() {
                         <input type="month" className="input w-full" value={draft.month} onChange={(e) => setDraft({ ...draft, month: e.target.value })} />
                       </Field>
                       <Field label={S.branchLabel}>
-                        <select className="input w-full" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} aria-label={S.branchFilterShortAria}>
+                        <Select className="input w-full" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} aria-label={S.branchFilterShortAria}>
                           <option value="SEMUA">{S.allBranches}</option>
                           {branchCities.map((c) => <option key={c} value={c}>{c}</option>)}
-                        </select>
+                        </Select>
                       </Field>
                     </div>
                   )}
@@ -793,7 +820,17 @@ export default function Absensi() {
                 </div>
               </Card>
             </div>
+              {canManageDevices && (
+                <section aria-labelledby="rk-day" className="border-t border-steel-100 pt-6">
+                  <h3 id="rk-day" className="mb-3 text-base font-semibold text-navy-900">3. {n_emp[locale].secDay}</h3>
+                  <DailySummary />
+                </section>
+              )}
+            </div>
           )}
+          {tab === "Mesin" && canManageDevices && <DeviceManager mode="devices" />}
+          {tab === "Users" && canManageDevices && <DeviceManager mode="users" />}
+          {tab === "LogMesin" && canManageDevices && <DeviceLogs />}
         </div>
       </div>
 

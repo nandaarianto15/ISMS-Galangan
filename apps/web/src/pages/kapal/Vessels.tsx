@@ -9,6 +9,7 @@ import type { SortState } from "../../components/ui";
 import { rowMatches, SearchBox } from "../../components/ui";
 import { useAuth, hasPermission } from "../../auth/auth";
 import { useStore } from "../../data/store";
+import { isBackendConfigured } from "../../services/http";
 import { findUsages } from "../../utils/usages";
 import type { StoreItem } from "../../data/store";
 import { fleetTrend, dockingTrend, buildTrend, certTrend } from "../../data";
@@ -22,6 +23,7 @@ import { rowHighlightClass } from "../../components/rowHighlight";
 import { useT } from "../../i18n/LanguageContext";
 import { n_eqp } from "../../i18n/n_eqp";
 import { SearchSelect } from "../../components/SearchSelect";
+import { Select } from "../../components/inputs/Select";
 
 const statusTone: Record<string, "green" | "blue" | "amber" | "gray"> = {
   "Dalam Docking": "blue",
@@ -82,7 +84,7 @@ export function complianceSummary(v: StoreItem): { total: number; valid: number;
 }
 
 const emptyForm = {
-  name: "", type: "", owner: "", loa: "", lbp: "", beam: "", depth: "",
+  name: "", type: "", owner: "", loa: "", lbp: "", beam: "", draft: "",
   class: "BKI", status: "Dalam Operasi",
 };
 
@@ -95,8 +97,8 @@ function validateForm(form: VesselForm, S: (typeof n_eqp)["id"]): string | null 
   if (Object.values(dims).some((n) => !Number.isFinite(n))) return S.vsDimsNum;
   // "Dalam Pembangunan" hanya ada pada kapal lama (status tidak lagi diisi di form).
   if (form.status !== "Dalam Pembangunan" && Object.values(dims).some((n) => n <= 0)) return S.vsDimsPos;
-  /* LBP & Depth baru ditambahkan: opsional supaya kapal lama tetap bisa diedit. */
-  for (const v of [form.lbp, form.depth]) {
+  /* LBP & Draft opsional supaya kapal lama tetap bisa diedit. */
+  for (const v of [form.lbp, form.draft]) {
     if (v.trim() !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0)) return S.vsDimsOptMin;
   }
   return null;
@@ -117,7 +119,10 @@ function formToPayload(form: VesselForm) {
     loa: Number(form.loa),
     lbp: optNum(form.lbp),
     beam: Number(form.beam),
-    depth: optNum(form.depth),
+    draft: optNum(form.draft),
+    // Kolom form dulu berlabel "Depth" padahal klien mengisi draft; nilainya kini
+    // pindah ke `draft`, jadi `depth` lama dikosongkan agar tidak dobel.
+    depth: null,
   };
 }
 
@@ -130,14 +135,14 @@ function vesselToForm(v: StoreItem): VesselForm {
     loa: str(v.loa),
     lbp: str(v.lbp),
     beam: str(v.beam),
-    depth: str(v.depth),
+    draft: str(v.draft ?? v.depth),
     class: String(v.class ?? "BKI"),
     status: String(v.status ?? "Dalam Operasi"),
   };
 }
 
 export default function Vessels() {
-  const { data, add, update, remove, log } = useStore();
+  const { data, add, update, remove, log, resyncCollections } = useStore();
   const { user } = useAuth();
   const canWriteVessels = hasPermission(user?.permissions, "vessels", "w");
   const canDeleteVessels = hasPermission(user?.permissions, "vessels", "d");
@@ -291,8 +296,16 @@ export default function Vessels() {
     const oldName = String(prev?.name ?? "");
     const newName = editForm.name.trim();
     await update("vessels", editingId, formToPayload(editForm));
-    // CASCADE RENAME: nama kapal → projects/surveys/dockSlots/warranties (trim-case-insensitive).
-    if (!sameName(oldName, newName)) {
+    /* Tersambung server: kaskade ganti nama dikerjakan server dalam satu
+       transaksi (proyek, survei, slot dock, garansi, invoice, penawaran) -
+       cukup tarik ulang koleksi anaknya. Mengulang PATCH dari sini justru
+       bentrok (409 STALE) dengan versi yang baru diubah server. */
+    if (oldName.trim() !== newName && isBackendConfigured()) {
+      await resyncCollections(["projects", "surveys", "dockSlots", "warranties", "invoices", "quotations"]).catch(() => []);
+      log("rename kapal", `${oldName} → ${newName}`, "Kapal");
+      toast(S.vsUpdated);
+    } else if (!sameName(oldName, newName)) {
+      // Mode lokal (tanpa server): kaskade di klien, trim-case-insensitive.
       let n = 0;
       for (const p of data.projects.filter((x) => sameName(x.vessel, oldName))) {
         await update("projects", p.id, { vessel: newName });
@@ -336,14 +349,14 @@ export default function Vessels() {
           />
         </Field>
         <Field label={S.vsClassField}>
-          <select className="input" value={f.class} onChange={(e) => setF({ ...f, class: e.target.value })}>
+          <Select className="input" value={f.class} onChange={(e) => setF({ ...f, class: e.target.value })}>
             {classOptionsFor(f.class).map((c) => <option key={c}>{c}</option>)}
-          </select>
+          </Select>
         </Field>
         <Field label={S.vsLoaField}><NumInput min={0} step={0.1} className="input" value={f.loa} onChange={(e) => setF({ ...f, loa: e.target.value })} placeholder={S.vsLoaPh} /></Field>
         <Field label={S.vsLbpField}><NumInput min={0} step={0.1} className="input" value={f.lbp} onChange={(e) => setF({ ...f, lbp: e.target.value })} placeholder={S.vsLbpPh} /></Field>
         <Field label={S.vsBeamField}><NumInput min={0} step={0.1} className="input" value={f.beam} onChange={(e) => setF({ ...f, beam: e.target.value })} placeholder={S.vsBeamPh} /></Field>
-        <Field label={S.vsDepthField}><NumInput min={0} step={0.1} className="input" value={f.depth} onChange={(e) => setF({ ...f, depth: e.target.value })} placeholder={S.vsDepthPh} /></Field>
+        <Field label={S.vsDraftField}><NumInput min={0} step={0.01} className="input" value={f.draft} onChange={(e) => setF({ ...f, draft: e.target.value })} placeholder={S.vsDraftPh} /></Field>
       </FormGrid>
     </div>
   );
@@ -384,9 +397,9 @@ export default function Vessels() {
             {(draft, setDraft) => (
               <div className="space-y-3">
                 <Field label={S.vsCertStatusField}>
-                  <select className="input w-full" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
+                  <Select className="input w-full" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })}>
                     {["Semua", "Perlu Perhatian", "Aman"].map((s) => <option key={s} value={s}>{s === "Semua" ? S.vsAllStatus : s}</option>)}
-                  </select>
+                  </Select>
                 </Field>
               </div>
             )}
@@ -444,11 +457,10 @@ export default function Vessels() {
                   <div className="mt-3 grid grid-cols-3 gap-2 border-t border-steel-100 pt-3 text-center">
                     <div><p className="text-sm font-bold text-navy-900">{meters(v.loa)}</p><p className="text-[10px] text-steel-500">LOA</p></div>
                     <div><p className="text-sm font-bold text-navy-900">{meters(v.beam)}</p><p className="text-[10px] text-steel-500">{S.vdKpiBeam}</p></div>
-                    <div><p className="text-sm font-bold text-navy-900">{meters(v.draft)}</p><p className="text-[10px] text-steel-500">{S.vdKpiDraft}</p></div>
+                    <div><p className="text-sm font-bold text-navy-900">{meters(v.draft ?? v.depth)}</p><p className="text-[10px] text-steel-500">{S.vdKpiDraft}</p></div>
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 text-center">
                     <div><p className="text-sm font-bold text-navy-900">{meters(v.lbp)}</p><p className="text-[10px] text-steel-500">{S.vdKpiLbp}</p></div>
-                    <div><p className="text-sm font-bold text-navy-900">{meters(v.depth)}</p><p className="text-[10px] text-steel-500">{S.vdKpiDepth}</p></div>
                     <div><p className="text-sm font-bold text-navy-900">{slotCountFor(String(v.name))}</p><p className="text-[10px] text-steel-500">{S.vsDockSlotLabel}</p></div>
                   </div>
                   {(v.certificates ?? []).length > 0 && <p className="mt-2 text-[11px] text-steel-400">{S.vsCertSurveyCount.replace("{a}", String((v.certificates ?? []).length)).replace("{b}", String(data.surveys.filter((s) => sameName(s.vessel, v.name)).length))}</p>}
@@ -551,10 +563,10 @@ export default function Vessels() {
       >
         <FormGrid>
           <Field label={S.thVessel}>
-            <select className="input" value={surveyForm.vessel} onChange={(e) => setSurveyForm({ ...surveyForm, vessel: e.target.value })}>
+            <Select className="input" value={surveyForm.vessel} onChange={(e) => setSurveyForm({ ...surveyForm, vessel: e.target.value })}>
               <option value="">{locale === 'en' ? '-- pick --' : '-- pilih --'}</option>
               {data.vessels.map((v) => <option key={v.id} value={String(v.name)}>{String(v.name)}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={S.thSurveyType}>
             <input className="input" value={surveyForm.type} onChange={(e) => setSurveyForm({ ...surveyForm, type: e.target.value })} />
@@ -566,11 +578,11 @@ export default function Vessels() {
             <input type="date" className="input" value={surveyForm.date} onChange={(e) => setSurveyForm({ ...surveyForm, date: e.target.value })} />
           </Field>
           <Field label={S.thStatus}>
-            <select className="input" value={surveyForm.status} onChange={(e) => setSurveyForm({ ...surveyForm, status: e.target.value })}>
+            <Select className="input" value={surveyForm.status} onChange={(e) => setSurveyForm({ ...surveyForm, status: e.target.value })}>
               <option>Terjadwal</option>
               <option>Dalam Proses</option>
               <option>Selesai</option>
-            </select>
+            </Select>
           </Field>
         </FormGrid>
       </Modal>

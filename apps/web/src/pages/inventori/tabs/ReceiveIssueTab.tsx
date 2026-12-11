@@ -18,6 +18,8 @@ import { fmtJumlah, todayISO } from "../../../utils/format";
 import { allWarehouseNames } from "../../../utils/warehouse";
 import { useT } from "../../../i18n/LanguageContext";
 import { n_recv } from "../../../i18n/n_recv";
+import { Select } from "../../../components/inputs/Select";
+import { SearchSelect } from "../../../components/SearchSelect";
 
 const RECEIVABLE = new Set(["Dikirim", "Dalam Pengiriman", "Diterima Sebagian"]);
 
@@ -247,17 +249,20 @@ export default function ReceiveIssueTab() {
   };
 
   // ---------- Additional keluar (eceran / potongan / biasa) ----------
-  const [addOut, setAddOut] = useState({ itemId: "", qty: "", cutL: "", cutW: "", reason: "" });
+  const [addOut, setAddOut] = useState({ itemId: "", qty: "", cutL: "", cutW: "", reason: "", vessel: "", recipient: "" });
   const outItem = inventory.find((i) => String(i.id) === addOut.itemId);
   const outConv = outItem ? unitConversionOf(outItem) : null;
   const isPlate = !!outConv?.dims?.lengthMm && !!outConv?.dims?.widthMm;
   const saveAddOut = async () => {
     if (!outItem) { toast(T.qtyInvalid, "info"); return; }
-    if (!addOut.reason.trim()) { toast(T.reasonReq, "info"); return; }
+    // Gudang mengeluarkan langsung tanpa permintaan/persetujuan; cukup catat kapal & penerima.
+    if (!addOut.vessel.trim()) { toast(T.vesselReq, "info"); return; }
+    if (!addOut.recipient.trim()) { toast(T.recipientReq, "info"); return; }
+    const outNote = [`${T.vessel}: ${addOut.vessel.trim()}`, `${T.recipient}: ${addOut.recipient.trim()}`, addOut.reason.trim()].filter(Boolean).join(" · ");
     try {
       if (outConv) {
         const res = await issue({
-          itemId: String(outItem.id), note: addOut.reason.trim(), actor,
+          itemId: String(outItem.id), note: outNote, actor,
           ...(isPlate ? { cut: { lengthMm: Number(addOut.cutL), widthMm: Number(addOut.cutW) } } : { qty: Number(addOut.qty) }),
         });
         toast(T.outAddDone.replace("{n}", `${String(outItem.name)} ${fmtJumlah(res.baseQty)} ${res.baseUnit}`));
@@ -268,16 +273,29 @@ export default function ReceiveIssueTab() {
         await update("inventory", String(outItem.id), { stock: Number(outItem.stock || 0) - qty });
         await add("movements", {
           item: String(outItem.name), itemId: String(outItem.id), type: "Pengeluaran", qty, unit: String(outItem.unit ?? "pcs"),
-          by: `Additional - ${addOut.reason.trim()}`, date: todayISO(), tone: "out", note: addOut.reason.trim(), additional: true,
+          by: `${addOut.recipient.trim()} (${addOut.vessel.trim()})`, date: todayISO(), tone: "out", note: outNote, additional: true,
+          vessel: addOut.vessel.trim(), recipient: addOut.recipient.trim(),
         }, { action: "barang keluar additional", target: `${String(outItem.name)} × ${qty}`, module: "Inventori" });
         toast(T.outAddDone.replace("{n}", `${String(outItem.name)} × ${fmtJumlah(qty)}`));
       }
-      setAddOut({ itemId: "", qty: "", cutL: "", cutW: "", reason: "" });
+      setAddOut({ itemId: "", qty: "", cutL: "", cutW: "", reason: "", vessel: "", recipient: "" });
     } catch (e) { toast(e instanceof Error ? e.message : String(e), "info"); }
   };
 
   const stockLabel = (it: StoreItem) =>
     formatStockWithBase({ stock: Number(it.stock || 0), openBase: Number(it.openBase || 0) }, String(it.unit ?? ""), unitConversionOf(it));
+  // Katalog ratusan barang: pemilih bisa diketik (nama/SKU) supaya gudang tidak perlu scroll panjang.
+  const itemOptions = useMemo(() => inventory.map((i) => ({
+    value: String(i.id),
+    label: String(i.name),
+    subLabel: [i.sku ? `SKU: ${String(i.sku)}` : "", `${T.stockLbl}: ${stockLabel(i)}`].filter(Boolean).join(" · "),
+  })), [inventory, T.stockLbl]);
+  const vesselOptions = useMemo(() => (data.vessels ?? []).map((v) => ({ value: String(v.name ?? v.id), label: String(v.name ?? v.id) })), [data.vessels]);
+  // Penerima = karyawan atau pemborong; boleh ketik bebas bila belum terdaftar.
+  const recipientOptions = useMemo(() => [
+    ...(data.employees ?? []).map((e) => ({ value: String(e.name ?? e.id), label: String(e.name ?? e.id), subLabel: T.recvEmp })),
+    ...(data.subcontractors ?? []).map((c) => ({ value: String(c.name ?? c.id), label: String(c.name ?? c.id), subLabel: T.recvSub })),
+  ].filter((o) => o.label), [data.employees, data.subcontractors, T.recvEmp, T.recvSub]);
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -357,7 +375,7 @@ export default function ReceiveIssueTab() {
                           </td>
                           <td className="td text-sm">
                             {p.itemId ? String(p.item ?? p.itemId) : (
-                              <select
+                              <Select
                                 className="input h-8 py-0 text-xs"
                                 value={pk.itemId}
                                 onChange={(e) => setPick(p, { itemId: e.target.value })}
@@ -366,12 +384,12 @@ export default function ReceiveIssueTab() {
                                 {inventory.map((i) => (
                                   <option key={String(i.id)} value={String(i.id)}>{String(i.name)}</option>
                                 ))}
-                              </select>
+                              </Select>
                             )}
                           </td>
                           <td className="td w-44">
                             <div className="flex flex-col gap-1">
-                              <select
+                              <Select
                                 className="input h-7 py-0 text-xs"
                                 value={pk.warehouse}
                                 onChange={(e) => setPick(p, { warehouse: e.target.value })}
@@ -381,7 +399,7 @@ export default function ReceiveIssueTab() {
                                 {warehouses.map((w) => (
                                   <option key={w} value={w}>{w}</option>
                                 ))}
-                              </select>
+                              </Select>
                               <div className="flex gap-1">
                                 <input
                                   className="input h-7 py-0 text-xs w-1/2"
@@ -441,18 +459,7 @@ export default function ReceiveIssueTab() {
             </div>
             <FormGrid>
               <Field label={T.item}>
-                <select
-                  className="input"
-                  value={addIn.itemId}
-                  onChange={(e) => onSelectAddInItem(e.target.value)}
-                >
-                  <option value="">{T.pickItem}</option>
-                  {inventory.map((i) => (
-                    <option key={String(i.id)} value={String(i.id)}>
-                      {String(i.name)} · {stockLabel(i)}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect value={addIn.itemId} onChange={(v) => onSelectAddInItem(v)} options={itemOptions} placeholder={T.pickSearch} ariaLabel={T.item} emptyText={T.noItem} />
               </Field>
               <Field label={T.qty}>
                 <NumInput
@@ -465,7 +472,7 @@ export default function ReceiveIssueTab() {
             </FormGrid>
             <FormGrid>
               <Field label={T.colWarehouse}>
-                <select
+                <Select
                   className="input"
                   value={addIn.warehouse}
                   onChange={(e) => setAddIn({ ...addIn, warehouse: e.target.value })}
@@ -474,7 +481,7 @@ export default function ReceiveIssueTab() {
                   {warehouses.map((w) => (
                     <option key={w} value={w}>{w}</option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <div className="grid grid-cols-2 gap-2">
                 <Field label={T.colRack}>
@@ -641,7 +648,7 @@ export default function ReceiveIssueTab() {
             <p className="mb-3 text-xs text-steel-500">{T.outProcSub}</p>
             <FormGrid>
               <Field label={T.colProject} required>
-                <select
+                <Select
                   className="input"
                   value={procOut.projectId}
                   onChange={(e) => onSelectProcProject(e.target.value)}
@@ -652,10 +659,10 @@ export default function ReceiveIssueTab() {
                       {String(p.id)} · {String(p.vessel ?? p.name ?? "")}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label={T.colPo}>
-                <select
+                <Select
                   className="input"
                   value={procOut.poId}
                   onChange={(e) => onSelectProcPo(e.target.value)}
@@ -669,23 +676,12 @@ export default function ReceiveIssueTab() {
                       {String(po.id)} · {String(po.item ?? po.itemId ?? "")}
                     </option>
                   ))}
-                </select>
+                </Select>
               </Field>
             </FormGrid>
             <FormGrid>
               <Field label={T.item}>
-                <select
-                  className="input"
-                  value={procOut.itemId}
-                  onChange={(e) => setProcOut({ ...procOut, itemId: e.target.value })}
-                >
-                  <option value="">{T.pickItem}</option>
-                  {inventory.map((i) => (
-                    <option key={String(i.id)} value={String(i.id)}>
-                      {String(i.name)} · {stockLabel(i)}
-                    </option>
-                  ))}
-                </select>
+                <SearchSelect value={procOut.itemId} onChange={(v) => setProcOut({ ...procOut, itemId: v })} options={itemOptions} placeholder={T.pickSearch} ariaLabel={T.item} emptyText={T.noItem} />
               </Field>
               <Field label={T.qty}>
                 <NumInput
@@ -721,18 +717,7 @@ export default function ReceiveIssueTab() {
               </span>
             </div>
             <Field label={T.item}>
-              <select
-                className="input"
-                value={addOut.itemId}
-                onChange={(e) => setAddOut({ ...addOut, itemId: e.target.value })}
-              >
-                <option value="">{T.pickItem}</option>
-                {inventory.map((i) => (
-                  <option key={String(i.id)} value={String(i.id)}>
-                    {String(i.name)} · {stockLabel(i)}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect value={addOut.itemId} onChange={(v) => setAddOut({ ...addOut, itemId: v })} options={itemOptions} placeholder={T.pickSearch} ariaLabel={T.item} emptyText={T.noItem} />
             </Field>
             {outItem && outConv && isPlate ? (
               <>
@@ -775,7 +760,15 @@ export default function ReceiveIssueTab() {
                 />
               </Field>
             )}
-            <Field label={T.reason} required>
+            <FormGrid>
+              <Field label={T.vessel} required>
+                <SearchSelect value={addOut.vessel} onChange={(v) => setAddOut({ ...addOut, vessel: v })} options={vesselOptions} placeholder={T.vesselPh} ariaLabel={T.vessel} allowCustom />
+              </Field>
+              <Field label={T.recipient} required>
+                <SearchSelect value={addOut.recipient} onChange={(v) => setAddOut({ ...addOut, recipient: v })} options={recipientOptions} placeholder={T.recipientPh} ariaLabel={T.recipient} allowCustom />
+              </Field>
+            </FormGrid>
+            <Field label={T.noteOpt}>
               <input
                 className="input"
                 maxLength={300}
